@@ -135,6 +135,54 @@ func TestParseAgainstJsgen(t *testing.T) {
 	}
 }
 
+// TestParseNamedSegments round-trips a builder-emitted source map
+// that carries `names` — verifying both the 5-field VLQ encoding
+// on the write side and the parser's decoding on the read side.
+func TestParseNamedSegments(t *testing.T) {
+	b := jsgen.NewSourceMapBuilder("output.js")
+	b.AddMappingWithName("src/a.sova", 1, 0, "userSkill")
+	b.AdvanceGeneratedPosition("let v__a=1;\n")
+	b.AddMappingWithName("src/a.sova", 2, 0, "userInventory")
+	b.AdvanceGeneratedPosition("let v__b=2;\n")
+	// A third mapping without a name — must stay 4-field.
+	b.AddMapping("src/a.sova", 3, 0)
+	b.AdvanceGeneratedPosition("let c=3;\n")
+
+	raw, err := b.Build().ToJSON()
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+
+	parsed, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	if len(parsed.Names) != 2 {
+		t.Fatalf("expected 2 names, got %d: %v", len(parsed.Names), parsed.Names)
+	}
+
+	if parsed.Names[0] != "userSkill" || parsed.Names[1] != "userInventory" {
+		t.Errorf("names: got %v want [userSkill userInventory]", parsed.Names)
+	}
+
+	if len(parsed.Segments) != 3 {
+		t.Fatalf("expected 3 segments, got %d", len(parsed.Segments))
+	}
+
+	if !parsed.Segments[0].HasName || parsed.Segments[0].Name != "userSkill" {
+		t.Errorf("segment 0: hasName=%v name=%q want (true, userSkill)", parsed.Segments[0].HasName, parsed.Segments[0].Name)
+	}
+
+	if !parsed.Segments[1].HasName || parsed.Segments[1].Name != "userInventory" {
+		t.Errorf("segment 1: hasName=%v name=%q want (true, userInventory)", parsed.Segments[1].HasName, parsed.Segments[1].Name)
+	}
+
+	if parsed.Segments[2].HasName {
+		t.Errorf("segment 2 should have no name; got %q", parsed.Segments[2].Name)
+	}
+}
+
 func TestQueryReturnsLastMappingAtOrBeforePosition(t *testing.T) {
 	sm := &SourceMap{
 		File:    "out.js",

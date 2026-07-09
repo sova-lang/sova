@@ -544,6 +544,24 @@ func withPosFromExpr(stmt *jsgen.Statement, irExpr ir.Expr) *jsgen.Statement {
 	return addPos(stmt, irExpr.Span())
 }
 
+// withPosAndName attaches both a source position AND an
+// identifier name (the original Sova name, not the mangled JS
+// output). The name lands in the source map's `names` section so
+// Chrome DevTools shows the Sova-side identifier in the Locals
+// panel — otherwise the debugger renders the mangled `v__a3`
+// symbol and every developer has to mentally re-mangle.
+func withPosAndName(stmt *jsgen.Statement, irStmt ir.Stmt, name string) *jsgen.Statement {
+	return addPosAndName(stmt, irStmt.Span(), name)
+}
+
+func addPosAndName(stmt *jsgen.Statement, span diag.TextSpan, name string) *jsgen.Statement {
+	if span.File == "" {
+		return stmt
+	}
+
+	return stmt.PosName(span.StartLn, span.StartCol-1, span.File, name)
+}
+
 func (e *CodeEmitter) pushLoop() string {
 	label := fmt.Sprintf("loop_%d", len(e.loopLabels))
 	e.loopLabels = append(e.loopLabels, label)

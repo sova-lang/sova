@@ -192,8 +192,8 @@ func (e *CodeEmitter) emitVarDecl(ctx *codegen.EmitContext, pkg *ir.PackageConte
 					name = symName(ctx, target.Name.Sym)
 				}
 
-				stmt := withPosFromStmt(jsgen.Let(name), s)
 				orig := symOrigName(ctx, target.Name.Sym)
+				stmt := withPosAndName(jsgen.Let(name), s, orig)
 				if orig != "" {
 					e.jf.Add(jsgen.Comment(fmt.Sprintf("Original name: %s", orig)))
 				}
@@ -227,9 +227,9 @@ func (e *CodeEmitter) emitVarDecl(ctx *codegen.EmitContext, pkg *ir.PackageConte
 				stmt = jsgen.Let(name)
 			}
 
-			stmt = withPosFromStmt(stmt.Op("=").Add(e.buildExpr(ctx, pkg, f, s.Init)), s)
-
 			orig := symOrigName(ctx, target.Name.Sym)
+			stmt = withPosAndName(stmt.Op("=").Add(e.buildExpr(ctx, pkg, f, s.Init)), s, orig)
+
 			if orig != "" {
 				e.jf.Add(jsgen.Comment(fmt.Sprintf("Original name: %s", orig)))
 			}
@@ -321,7 +321,7 @@ func (e *CodeEmitter) emitFuncDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		fb = fb.Async()
 	}
 
-	e.jf.Add(withPosFromStmt(fb.Block(body...), s))
+	e.jf.Add(withPosAndName(fb.Block(body...), s, orig))
 }
 
 func funcBodyContainsDefer(blk *ir.BlockStmt) bool {
@@ -386,7 +386,7 @@ func (e *CodeEmitter) emitFrontendWireImpl(ctx *codegen.EmitContext, pkg *ir.Pac
 		fb = fb.Async()
 	}
 
-	e.jf.Add(withPosFromStmt(fb.Block(body...), s))
+	e.jf.Add(withPosAndName(fb.Block(body...), s, orig))
 
 	wireName := orig
 	if wireName == "" {
@@ -455,7 +455,7 @@ func (e *CodeEmitter) emitExternDecl(ctx *codegen.EmitContext, pkg *ir.PackageCo
 			e.jf.Add(jsgen.Comment(fmt.Sprintf("Original name: %s", orig)))
 		}
 
-		e.jf.Add(withPosFromStmt(jsgen.Func(funcName).Params(params...).Block(body...), s))
+		e.jf.Add(withPosAndName(jsgen.Func(funcName).Params(params...).Block(body...), s, orig))
 	}
 
 	for _, v := range s.Vars {
@@ -477,7 +477,7 @@ func (e *CodeEmitter) emitExternDecl(ctx *codegen.EmitContext, pkg *ir.PackageCo
 			e.jf.Add(jsgen.Comment(fmt.Sprintf("Original name: %s", orig)))
 		}
 
-		e.jf.Add(withPosFromStmt(stmt, s))
+		e.jf.Add(withPosAndName(stmt, s, orig))
 	}
 }
 

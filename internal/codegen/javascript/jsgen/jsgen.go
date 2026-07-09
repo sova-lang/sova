@@ -135,6 +135,21 @@ func (s *Statement) Pos(line, column int, sourceFile string) *Statement {
 	return s
 }
 
+// PosName is Pos plus the original Sova identifier this position
+// primarily refers to. Passed through to the source map's `names`
+// section so DevTools shows the Sova-side identifier in the Locals
+// panel instead of the mangled JS output.
+func (s *Statement) PosName(line, column int, sourceFile, name string) *Statement {
+	s.pos = &SourcePosition{
+		Line:       line,
+		Column:     column,
+		SourceFile: sourceFile,
+		Name:       name,
+	}
+
+	return s
+}
+
 func Array(elements ...*Statement) *Statement {
 	return &Statement{items: []item{array{elements: elements}}}
 }

@@ -9,6 +9,12 @@ type SourcePosition struct {
 	Line       int
 	Column     int
 	SourceFile string
+	// Name is the optional Sova identifier the mapping "belongs to".
+	// Used to populate the Source Map v3 `names` section — Chrome
+	// DevTools displays it as the local's friendly name in the
+	// Locals panel instead of the mangled JS identifier. Empty when
+	// no meaningful name is associated with the position.
+	Name string
 }
 
 type Mapping struct {
@@ -17,6 +23,10 @@ type Mapping struct {
 	SourceFile      string
 	OriginalLine    int
 	OriginalColumn  int
+	// Name is the identifier this mapping unit primarily refers to
+	// (e.g. the LHS of a `let x = ...` statement, or the callee of
+	// a `foo()` expression). Empty when no name applies.
+	Name string
 }
 
 type SourceMap struct {
@@ -34,6 +44,8 @@ type SourceMapBuilder struct {
 	sources         []string
 	sourceIndexMap  map[string]int
 	sourcesContent  map[string]string
+	names           []string
+	nameIndexMap    map[string]int
 	mappings        []Mapping
 	currentGenLine  int
 	currentGenCol   int
@@ -41,6 +53,7 @@ type SourceMapBuilder struct {
 	lastSourceIndex int
 	lastOrigLine    int
 	lastOrigCol     int
+	lastNameIndex   int
 }
 
 func NewSourceMapBuilder(outputFile string) *SourceMapBuilder {
@@ -49,6 +62,8 @@ func NewSourceMapBuilder(outputFile string) *SourceMapBuilder {
 		sources:        make([]string, 0),
 		sourceIndexMap: make(map[string]int),
 		sourcesContent: make(map[string]string),
+		names:          make([]string, 0),
+		nameIndexMap:   make(map[string]int),
 		mappings:       make([]Mapping, 0),
 		currentGenLine: 1,
 		currentGenCol:  0,
@@ -72,6 +87,15 @@ func (b *SourceMapBuilder) getSourceIndex(sourceFile string) int {
 }
 
 func (b *SourceMapBuilder) AddMapping(sourceFile string, origLine, origCol int) {
+	b.AddMappingWithName(sourceFile, origLine, origCol, "")
+}
+
+// AddMappingWithName is AddMapping plus an optional identifier
+// name. When non-empty, the name lands in the map's `names` array
+// and each mapping segment referring to it gets the 5-field VLQ
+// form. Chrome DevTools reads this to show Sova identifiers in
+// the Locals panel instead of the mangled JS variable names.
+func (b *SourceMapBuilder) AddMappingWithName(sourceFile string, origLine, origCol int, name string) {
 	if sourceFile == "" {
 		return
 	}
@@ -82,7 +106,15 @@ func (b *SourceMapBuilder) AddMapping(sourceFile string, origLine, origCol int) 
 		SourceFile:      sourceFile,
 		OriginalLine:    origLine,
 		OriginalColumn:  origCol,
+		Name:            name,
 	})
+
+	if name != "" {
+		if _, ok := b.nameIndexMap[name]; !ok {
+			b.nameIndexMap[name] = len(b.names)
+			b.names = append(b.names, name)
+		}
+	}
 }
 
 func (b *SourceMapBuilder) AdvanceGeneratedPosition(generatedCode string) {
@@ -107,13 +139,21 @@ func (b *SourceMapBuilder) Build() *SourceMap {
 		}
 	}
 
+	// Names is always emitted even when empty so DevTools sees a
+	// well-formed v3 doc; the JSON marshaller renders an empty
+	// slice as `[]` which is what the spec asks for.
+	names := b.names
+	if names == nil {
+		names = []string{}
+	}
+
 	return &SourceMap{
 		Version:        3,
 		File:           b.outputFile,
 		SourceRoot:     "",
 		Sources:        b.sources,
 		SourcesContent: sourcesContent,
-		Names:          []string{},
+		Names:          names,
 		Mappings:       mappingsStr,
 	}
 }
@@ -128,6 +168,7 @@ func (b *SourceMapBuilder) encodeMappings() string {
 	lastSourceIndex := 0
 	lastOrigLine := 0
 	lastOrigCol := 0
+	lastNameIndex := 0
 
 	currentLine := 1
 	for _, m := range b.mappings {
@@ -147,6 +188,24 @@ func (b *SourceMapBuilder) encodeMappings() string {
 		result.WriteString(encodeVLQ(sourceIndex - lastSourceIndex))
 		result.WriteString(encodeVLQ(m.OriginalLine - 1 - lastOrigLine))
 		result.WriteString(encodeVLQ(m.OriginalColumn - lastOrigCol))
+
+		// Optional 5th VLQ field: name index. Only emitted when
+		// the mapping carries a non-empty name — a segment with no
+		// name stays at 4 fields, matching the source-map v3 spec.
+		if m.Name != "" {
+			nameIndex, ok := b.nameIndexMap[m.Name]
+			if !ok {
+				// Should not happen (AddMappingWithName registers
+				// the name), but stay defensive: register on the
+				// fly rather than dropping the mapping.
+				nameIndex = len(b.names)
+				b.nameIndexMap[m.Name] = nameIndex
+				b.names = append(b.names, m.Name)
+			}
+
+			result.WriteString(encodeVLQ(nameIndex - lastNameIndex))
+			lastNameIndex = nameIndex
+		}
 
 		lastGenCol = m.GeneratedColumn
 		lastSourceIndex = sourceIndex

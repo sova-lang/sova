@@ -68,10 +68,11 @@ func (f *File) RenderWithSourceMap() (string, *SourceMap) {
 
 		// Top-level mapping — one per statement, first character.
 		if f.sourceMapBuilder != nil && stmt.pos != nil {
-			f.sourceMapBuilder.AddMapping(
+			f.sourceMapBuilder.AddMappingWithName(
 				stmt.pos.SourceFile,
 				stmt.pos.Line,
 				stmt.pos.Column,
+				stmt.pos.Name,
 			)
 		}
 
@@ -97,10 +98,11 @@ func (f *File) RenderWithSourceMap() (string, *SourceMap) {
 			nestedIdx := 0
 			for i := 0; i < len(rendered); i++ {
 				for nestedIdx < len(nested) && nested[nestedIdx].ByteOffset == i {
-					f.sourceMapBuilder.AddMapping(
+					f.sourceMapBuilder.AddMappingWithName(
 						nested[nestedIdx].Pos.SourceFile,
 						nested[nestedIdx].Pos.Line,
 						nested[nestedIdx].Pos.Column,
+						nested[nestedIdx].Pos.Name,
 					)
 					nestedIdx++
 				}
@@ -111,10 +113,11 @@ func (f *File) RenderWithSourceMap() (string, *SourceMap) {
 			// Drain any nested mappings that landed exactly at end
 			// of buffer.
 			for nestedIdx < len(nested) {
-				f.sourceMapBuilder.AddMapping(
+				f.sourceMapBuilder.AddMappingWithName(
 					nested[nestedIdx].Pos.SourceFile,
 					nested[nestedIdx].Pos.Line,
 					nested[nestedIdx].Pos.Column,
+					nested[nestedIdx].Pos.Name,
 				)
 				nestedIdx++
 			}
