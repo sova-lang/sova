@@ -15,7 +15,12 @@ type BuildConfig struct {
 	ServeFrontend           bool
 	ServeWebDir             string
 	ProdMode                bool
-	TestMode                bool
+	// WithDebugInfo forces the debug sidecar (output.sova-debug.json)
+	// and full source-map to emit even in prod builds. Dev / watch
+	// mode ignores this — they always emit debug info. See
+	// PLAN-debugger.md decisions.
+	WithDebugInfo bool
+	TestMode      bool
 	SCSSCommand             string
 	SCSSDisabled            bool
 	Codegen                 []CodegenStep
@@ -51,6 +56,17 @@ func (c BuildConfig) WireSessionSecretValue() string { return c.WireSessionSecre
 func (c BuildConfig) WireSessionGraceSecondsValue() int { return c.WireSessionGraceSeconds }
 
 func (c BuildConfig) ProdModeValue() bool { return c.ProdMode }
+
+// DebugInfoValue answers "should the codegen emit source maps +
+// sidecar for this build?". Dev / watch (non-prod) always yes;
+// prod builds yes only when the user opted in explicitly.
+func (c BuildConfig) DebugInfoValue() bool {
+	if !c.ProdMode {
+		return true
+	}
+
+	return c.WithDebugInfo
+}
 
 func (c BuildConfig) TestModeValue() bool { return c.TestMode }
 

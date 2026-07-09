@@ -92,7 +92,17 @@ func runBackend(pc *PassContext, name string) error {
 	}
 
 	emitter, polyfixRequire := backend.Build()
-	ctx := codegen.NewEmitContext(true, outFile, pkgs, transPkgs, pc.Names, pc.Types, initPlan, polyfixRequire, pc.Cache)
+	// DebugSymbols follows the caller's opt-in. Dev / watch always
+	// emit debug info; prod builds only when the CLI flag was set.
+	// The BuildConfig sitting in the cache carries the answer.
+	debugInfo := true
+	if raw, ok := pc.Cache["build_config"]; ok {
+		if cfg, ok := raw.(interface{ DebugInfoValue() bool }); ok {
+			debugInfo = cfg.DebugInfoValue()
+		}
+	}
+
+	ctx := codegen.NewEmitContext(debugInfo, outFile, pkgs, transPkgs, pc.Names, pc.Types, initPlan, polyfixRequire, pc.Cache)
 
 	if err := emitter.Init(ctx); err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sova/internal/codegen"
 	"sova/internal/codegen/javascript/jsgen"
+	"sova/internal/debug/sidecar"
 	"sova/internal/ir"
 )
 
@@ -185,6 +186,25 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 
 		sourceMapPath := ctx.OutPath + ".map"
 		if err := os.WriteFile(sourceMapPath, []byte(sourceMapJSON), 0o644); err != nil {
+			return err
+		}
+	}
+
+	// Debug sidecar. Emitted alongside output.js / output.js.map
+	// when the pipeline was configured with debug info (dev mode
+	// always, prod only when `--with-debug-info` is set). Carries
+	// what Source Map v3 can't: Sova types, scope hierarchy, and
+	// reactive-field metadata. See PLAN-debugger.md Phase 0.2.
+	if ctx.DebugSymbols {
+		doc := sidecar.Build(sidecar.BuildInput{
+			Packages: ctx.Pkgs,
+			Types:    ctx.Types,
+			Names:    ctx.Names,
+			Target:   "js",
+		})
+
+		sidecarPath := ctx.OutPath + ".sova-debug.json"
+		if err := doc.WriteFile(sidecarPath); err != nil {
 			return err
 		}
 	}

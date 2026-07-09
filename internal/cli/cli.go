@@ -87,7 +87,7 @@ func newGenerateCmd() *cobra.Command {
 
 func newBuildCmd() *cobra.Command {
 	var targetSpec, distDir, outName string
-	var stripDebug bool
+	var stripDebug, withDebugInfo bool
 	cmd := &cobra.Command{
 		Use:   "build [file|dir]",
 		Short: "Compile Sova in production mode and produce a deployable binary",
@@ -102,6 +102,8 @@ func newBuildCmd() *cobra.Command {
 				cfg.OutputName = outName
 			}
 
+			cfg.WithDebugInfo = withDebugInfo
+
 			targets, err := parseTargets(targetSpec)
 			if err != nil {
 				return err
@@ -115,6 +117,7 @@ func newBuildCmd() *cobra.Command {
 	cmd.Flags().StringVar(&distDir, "dist", "dist", "output directory for produced binaries")
 	cmd.Flags().StringVar(&outName, "name", "", "binary base name (default: sova-app or [build].output_name)")
 	cmd.Flags().BoolVar(&stripDebug, "strip", true, "pass -ldflags=\"-s -w\" to shrink the binary")
+	cmd.Flags().BoolVar(&withDebugInfo, "with-debug-info", false, "emit source maps + Sova debug sidecar (output.sova-debug.json); on by default in `sova dev`, opt-in for prod builds")
 	return cmd
 }
 
