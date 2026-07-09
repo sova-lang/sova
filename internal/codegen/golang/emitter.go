@@ -400,6 +400,24 @@ func (e *CodeEmitter) emitBlock(ctx *codegen.EmitContext, pkg *ir.PackageContext
 }
 
 func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, st ir.Stmt, topLevel bool) {
+	// Emit a Go `//line`-directive so Delve / any DWARF-consuming
+	// debugger correlates the next statement back to its Sova
+	// source position. Rendered by jennifer's Comment when the
+	// string starts with "//" (see comments.go), so no accidental
+	// "// //line ..." double-comment.
+	//
+	// Gated on DebugSymbols so prod builds don't spend the extra
+	// bytes on directives no runtime ever consumes. The directives
+	// are also skipped for statements Sova generates on the fly
+	// (empty span) — mixin embeddings, synthesised toString/
+	// hashCode etc. — where pointing anywhere in a .sova source
+	// would be a lie.
+	if ctx.DebugSymbols && st != nil {
+		if span := st.Span(); span.File != "" && span.StartLn > 0 {
+			block.Comment(fmt.Sprintf("//line %s:%d:%d", span.File, span.StartLn, span.StartCol))
+		}
+	}
+
 	switch s := st.(type) {
 	case *ir.WireRulesetStmt:
 		return
