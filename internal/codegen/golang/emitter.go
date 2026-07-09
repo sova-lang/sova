@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sova/internal/codegen"
+	"sova/internal/debug/sidecar"
 	"sova/internal/ir"
 	"strconv"
 	"strings"
@@ -170,6 +171,26 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 
 	if err := os.WriteFile(ctx.OutPath, rendered, 0o644); err != nil {
 		return err
+	}
+
+	// Debug sidecar for the Go side. Emitted next to output.go
+	// under the `.sova-debug.json` suffix — same schema as the JS
+	// counterpart but with target: "go" so a backend debug
+	// adapter can key logic off it. Gated on DebugSymbols just
+	// like the JS side: dev/watch always, prod only with
+	// --with-debug-info.
+	if ctx.DebugSymbols {
+		doc := sidecar.Build(sidecar.BuildInput{
+			Packages: ctx.Pkgs,
+			Types:    ctx.Types,
+			Names:    ctx.Names,
+			Target:   "go",
+		})
+
+		sidecarPath := ctx.OutPath + ".sova-debug.json"
+		if err := doc.WriteFile(sidecarPath); err != nil {
+			return err
+		}
 	}
 
 	outDir := filepath.Dir(ctx.OutPath)
