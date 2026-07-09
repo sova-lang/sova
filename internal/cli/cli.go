@@ -50,6 +50,7 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(newSynthCmd())
 	cmd.AddCommand(newGenerateCmd())
 	cmd.AddCommand(newDoctorCmd())
+	cmd.AddCommand(newDebugCmd())
 	return cmd
 }
 
