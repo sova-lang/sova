@@ -104,6 +104,19 @@ func newBuildCmd() *cobra.Command {
 
 			cfg.WithDebugInfo = withDebugInfo
 
+			// Coupling: --with-debug-info implies keeping DWARF
+			// in the linked binary. -ldflags="-s -w" strips both
+			// symbol tables AND DWARF, so leaving the strip
+			// default at true would drop every //line pragma we
+			// worked to emit. Only override when the user
+			// didn't explicitly ask for stripping — the exotic
+			// "small stripped binary that still carries pragmas
+			// nobody can reach" case is respected but not the
+			// default.
+			if withDebugInfo && !cmd.Flags().Changed("strip") {
+				stripDebug = false
+			}
+
 			targets, err := parseTargets(targetSpec)
 			if err != nil {
 				return err
@@ -116,8 +129,8 @@ func newBuildCmd() *cobra.Command {
 	cmd.Flags().StringVar(&targetSpec, "target", "", "cross-compile target(s): os/arch, comma-separated for multi (e.g. linux/amd64,darwin/arm64)")
 	cmd.Flags().StringVar(&distDir, "dist", "dist", "output directory for produced binaries")
 	cmd.Flags().StringVar(&outName, "name", "", "binary base name (default: sova-app or [build].output_name)")
-	cmd.Flags().BoolVar(&stripDebug, "strip", true, "pass -ldflags=\"-s -w\" to shrink the binary")
-	cmd.Flags().BoolVar(&withDebugInfo, "with-debug-info", false, "emit source maps + Sova debug sidecar (output.sova-debug.json); on by default in `sova dev`, opt-in for prod builds")
+	cmd.Flags().BoolVar(&stripDebug, "strip", true, "pass -ldflags=\"-s -w\" to shrink the binary (default true, auto-disabled by --with-debug-info)")
+	cmd.Flags().BoolVar(&withDebugInfo, "with-debug-info", false, "emit source maps + Sova debug sidecar (output.sova-debug.json) + //line pragmas linking Go statements back to Sova source; on by default in `sova dev`, opt-in for prod builds. Implies --strip=false unless overridden.")
 	return cmd
 }
 
