@@ -1985,24 +1985,6 @@ func goExportedName(s string) string {
 	return string(r)
 }
 
-func goStructTagValue(annos []ir.Annotation, key string) string {
-	for _, a := range annos {
-		if a.Name.Name != "structTag" || len(a.ResolvedArgs) != 2 {
-			continue
-		}
-
-		if a.ResolvedArgs[0].Kind != ir.AnnotationValueString || a.ResolvedArgs[1].Kind != ir.AnnotationValueString {
-			continue
-		}
-
-		if a.ResolvedArgs[0].Str == key {
-			return a.ResolvedArgs[1].Str
-		}
-	}
-
-	return ""
-}
-
 func buildStructTag(annos []ir.Annotation) map[string]string {
 	if len(annos) == 0 {
 		return nil
@@ -5515,15 +5497,6 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 					rg.Return(jen.Nil())
 				}))
 			})
-		})
-	}
-
-	if gormTable := goStructTagValue(s.Annotations, "strix.gorm.table"); gormTable != "" {
-		tableName := gormTable
-		e.withStmt(block, func() jen.Code {
-			return jen.Func().Params(jen.Id("this").Op("*").Id(typeName)).Id("TableName").Params().String().Block(
-				jen.Return(jen.Lit(tableName)),
-			)
 		})
 	}
 

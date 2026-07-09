@@ -1,6 +1,9 @@
 package passes
 
-import "sova/internal/ir"
+import (
+	"sort"
+	"sova/internal/ir"
+)
 
 type PassMangle struct{}
 
@@ -20,7 +23,20 @@ func (p *PassMangle) Run(pc *PassContext) error {
 
 	methodSeen := map[ownerKey]int{}
 
-	for id, sym := range pc.Pkg.Syms.ByID() {
+	// Iterate syms in SymID order so identical input always
+	// produces identical mangled names — Go map iteration is
+	// randomised per program run, so ranging over ByID() directly
+	// would give a different output on every build.
+	syms := pc.Pkg.Syms.ByID()
+	ids := make([]ir.SymID, 0, len(syms))
+	for id := range syms {
+		ids = append(ids, id)
+	}
+
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+
+	for _, id := range ids {
+		sym := syms[id]
 		var mangledName string
 		if sym.Kind == ir.SK_Function {
 			if sym.Flags&ir.SF_TypeMethod != 0 {

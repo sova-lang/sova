@@ -2,7 +2,6 @@ package ir
 
 import (
 	"fmt"
-	"math/rand"
 	"sova/internal/diag"
 )
 
@@ -273,50 +272,69 @@ type NameMap struct {
 	toMangled  map[SymID]string
 	toOriginal map[SymID]string
 	usedNames  map[string]bool
+	counters   map[string]int
 }
 
-const validMangleChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+const mangleAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 func NewNameMap() *NameMap {
 	return &NameMap{
 		toMangled:  make(map[SymID]string),
 		toOriginal: make(map[SymID]string),
 		usedNames:  make(map[string]bool),
+		counters:   make(map[string]int),
 	}
 }
 
+// RandName is misnamed for historical reasons; it returns a
+// deterministic mangled name built from a per-prefix counter, so
+// two runs of the compiler over identical input produce identical
+// output. This matters for build caches, CI reproducibility, and
+// stack-trace debuggability — nothing in the pipeline downstream
+// relies on the string being random.
 func (nm *NameMap) RandName(prefix ...string) string {
 	prefixStr := ""
 	if len(prefix) > 0 {
 		prefixStr = prefix[0] + "__"
 	}
 
-	count := 0
-	l := 8
-	var name string
+	key := prefixStr
 	for {
-		name = prefixStr + nm.randString(l)
-		if _, exists := nm.usedNames[name]; !exists {
-			break
+		idx := nm.counters[key]
+		nm.counters[key] = idx + 1
+		name := prefixStr + encodeBase36(idx)
+		if _, taken := nm.usedNames[name]; taken {
+			continue
 		}
 
-		count++
-		if count > 1000 {
-			l += 2
-		}
+		nm.usedNames[name] = true
+		return name
 	}
-
-	nm.usedNames[name] = true
-	return name
 }
 
-func (nm *NameMap) randString(length int) string {
-	result := make([]byte, length)
-	for i := range result {
-		result[i] = validMangleChars[rand.Intn(len(validMangleChars))]
+func encodeBase36(n int) string {
+	if n < 0 {
+		n = -n
 	}
 
-	return string(result)
+	if n == 0 {
+		return "0"
+	}
+
+	buf := make([]byte, 0, 8)
+	for n > 0 {
+		buf = append(buf, mangleAlphabet[n%36])
+		n /= 36
+	}
+
+	// reverse so most-significant digit comes first — otherwise
+	// the base-36 sequence 0..35 looks unordered when eyeballing
+	// a diff of mangled names.
+	for i, j := 0, len(buf)-1; i < j; i, j = i+1, j-1 {
+		buf[i], buf[j] = buf[j], buf[i]
+	}
+
+	return string(buf)
 }
 
 func (nm *NameMap) Add(sym SymID, original, mangled string) {
