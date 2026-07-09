@@ -62,31 +62,64 @@ func (f *File) RenderWithSourceMap() (string, *SourceMap) {
 	var lines []string
 
 	for _, stmt := range f.statements {
-		if stmt != nil {
+		if stmt == nil {
+			continue
+		}
 
-			if f.sourceMapBuilder != nil && stmt.pos != nil {
-				f.sourceMapBuilder.AddMapping(
-					stmt.pos.SourceFile,
-					stmt.pos.Line,
-					stmt.pos.Column,
-				)
-			}
+		// Top-level mapping — one per statement, first character.
+		if f.sourceMapBuilder != nil && stmt.pos != nil {
+			f.sourceMapBuilder.AddMapping(
+				stmt.pos.SourceFile,
+				stmt.pos.Line,
+				stmt.pos.Column,
+			)
+		}
 
-			rendered := stmt.Render()
-			if needsSemicolon(stmt) {
-				rendered += ";"
-			}
+		// Render + collect every nested Statement's byte offset so
+		// we can plant a mapping at each one. Previously we mapped
+		// only the top of a statement, meaning a 300-line class
+		// emitted ONE mapping — a debugger breakpoint anywhere in
+		// its body would snap to the class header. With per-nested
+		// mappings a breakpoint on any body line lands on the
+		// correct Sova line.
+		rendered, nested := stmt.RenderPositioned()
+		if needsSemicolon(stmt) {
+			rendered += ";"
+		}
 
-			lines = append(lines, rendered)
+		lines = append(lines, rendered)
 
-			if f.sourceMapBuilder != nil {
-				f.sourceMapBuilder.AdvanceGeneratedPosition(rendered)
-				if needsSemicolon(stmt) {
-					f.sourceMapBuilder.AdvanceGeneratedPosition(";")
+		if f.sourceMapBuilder != nil {
+			// Walk the rendered output byte-by-byte, adding a
+			// nested mapping when we reach its recorded offset.
+			// Nested list is in ascending-offset order (compound
+			// items record left-to-right, top-down).
+			nestedIdx := 0
+			for i := 0; i < len(rendered); i++ {
+				for nestedIdx < len(nested) && nested[nestedIdx].ByteOffset == i {
+					f.sourceMapBuilder.AddMapping(
+						nested[nestedIdx].Pos.SourceFile,
+						nested[nestedIdx].Pos.Line,
+						nested[nestedIdx].Pos.Column,
+					)
+					nestedIdx++
 				}
 
-				f.sourceMapBuilder.AdvanceGeneratedPosition("\n")
+				f.sourceMapBuilder.AdvanceGeneratedPosition(string(rendered[i]))
 			}
+
+			// Drain any nested mappings that landed exactly at end
+			// of buffer.
+			for nestedIdx < len(nested) {
+				f.sourceMapBuilder.AddMapping(
+					nested[nestedIdx].Pos.SourceFile,
+					nested[nestedIdx].Pos.Line,
+					nested[nestedIdx].Pos.Column,
+				)
+				nestedIdx++
+			}
+
+			f.sourceMapBuilder.AdvanceGeneratedPosition("\n")
 		}
 	}
 
@@ -249,7 +282,7 @@ type templateLiteral struct {
 	parts []interface{}
 }
 
-func (t templateLiteral) render(indent int) string {
+func (t templateLiteral) render(indent int, rec Recorder) string {
 	result := "`"
 	for _, part := range t.parts {
 		switch p := part.(type) {
@@ -259,7 +292,7 @@ func (t templateLiteral) render(indent int) string {
 			escaped = escapeTemplateString(escaped)
 			result += escaped
 		case *Statement:
-			result += "${" + p.render(indent) + "}"
+			result += "${" + p.render(indent, rec) + "}"
 		}
 	}
 
@@ -340,14 +373,16 @@ type switchStmt struct {
 	defaultCase []Code
 }
 
-func (s switchStmt) render(indent int) string {
-	result := "switch (" + s.expr.render(indent) + ") {\n"
+func (s switchStmt) render(indent int, rec Recorder) string {
+	result := "switch (" + s.expr.render(indent, rec) + ") {\n"
 
 	for _, c := range s.cases {
-		result += indentStr(indent) + "case " + c.value.render(indent) + ":\n"
+		result += indentStr(indent) + "case " + c.value.render(indent, rec) + ":\n"
 		for _, stmt := range c.body {
 			if stmt != nil {
-				result += indentStr(indent+1) + stmt.render(indent+1) + ";\n"
+				result += indentStr(indent + 1)
+				recordCodePos(rec, len(result), stmt)
+				result += stmt.render(indent+1, rec) + ";\n"
 			}
 		}
 	}
@@ -356,7 +391,9 @@ func (s switchStmt) render(indent int) string {
 		result += indentStr(indent) + "default:\n"
 		for _, stmt := range s.defaultCase {
 			if stmt != nil {
-				result += indentStr(indent+1) + stmt.render(indent+1) + ";\n"
+				result += indentStr(indent + 1)
+				recordCodePos(rec, len(result), stmt)
+				result += stmt.render(indent+1, rec) + ";\n"
 			}
 		}
 	}
@@ -407,11 +444,13 @@ type tryStmt struct {
 	finallyBody []Code
 }
 
-func (t tryStmt) render(indent int) string {
+func (t tryStmt) render(indent int, rec Recorder) string {
 	result := "try {\n"
 	for _, stmt := range t.tryBody {
 		if stmt != nil {
-			result += indentStr(indent+1) + stmt.render(indent+1) + ";\n"
+			result += indentStr(indent + 1)
+			recordCodePos(rec, len(result), stmt)
+			result += stmt.render(indent+1, rec) + ";\n"
 		}
 	}
 
@@ -421,7 +460,9 @@ func (t tryStmt) render(indent int) string {
 		result += " catch (" + t.catchParam + ") {\n"
 		for _, stmt := range t.catchBody {
 			if stmt != nil {
-				result += indentStr(indent+1) + stmt.render(indent+1) + ";\n"
+				result += indentStr(indent + 1)
+				recordCodePos(rec, len(result), stmt)
+				result += stmt.render(indent+1, rec) + ";\n"
 			}
 		}
 
@@ -432,7 +473,9 @@ func (t tryStmt) render(indent int) string {
 		result += " finally {\n"
 		for _, stmt := range t.finallyBody {
 			if stmt != nil {
-				result += indentStr(indent+1) + stmt.render(indent+1) + ";\n"
+				result += indentStr(indent + 1)
+				recordCodePos(rec, len(result), stmt)
+				result += stmt.render(indent+1, rec) + ";\n"
 			}
 		}
 

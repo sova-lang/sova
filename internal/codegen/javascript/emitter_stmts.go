@@ -967,6 +967,14 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 	}
 
 	var sb strings.Builder
+	// classMappings collects (offset-in-sb → Sova position) pairs
+	// for every method-body statement we emit. At the end we pass
+	// them into jsgen.RawPositioned so the source-map builder can
+	// plant per-statement mappings inside the class body — without
+	// this, the entire class emits as one Raw block and a debugger
+	// breakpoint anywhere inside snaps to the class header.
+	var classMappings []jsgen.NestedMap
+
 	if parentClass != "" {
 		sb.WriteString(fmt.Sprintf("class %s extends %s {\n", typeName, parentClass))
 	} else {
@@ -1118,7 +1126,19 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		for _, stmt := range fn.Body.Stmts {
 			code := e.buildStmtAsCode(ctx, pkg, f, stmt)
 			if stmtCode, ok := code.(*jsgen.Statement); ok {
-				sb.WriteString("    " + stmtCode.String() + ";\n")
+				sb.WriteString("    ")
+				if span := stmt.Span(); span.File != "" && span.StartLn > 0 {
+					classMappings = append(classMappings, jsgen.NestedMap{
+						ByteOffset: sb.Len(),
+						Pos: &jsgen.SourcePosition{
+							Line:       span.StartLn,
+							Column:     span.StartCol - 1,
+							SourceFile: span.File,
+						},
+					})
+				}
+
+				sb.WriteString(stmtCode.String() + ";\n")
 			}
 		}
 
@@ -1152,7 +1172,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 	}
 
 	sb.WriteString("}")
-	e.jf.Add(jsgen.Raw(sb.String()))
+	e.jf.Add(jsgen.RawPositioned(sb.String(), classMappings))
 	e.emitTypeRegistration(ctx, typeName, s.Fields)
 
 	prevSuppress := e.suppressThisKeyword

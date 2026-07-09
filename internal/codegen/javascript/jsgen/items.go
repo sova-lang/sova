@@ -9,7 +9,7 @@ type identifier struct {
 	name string
 }
 
-func (i identifier) render(indent int) string {
+func (i identifier) render(indent int, rec Recorder) string {
 	return i.name
 }
 
@@ -17,13 +17,13 @@ type literal struct {
 	value interface{}
 }
 
-func (l literal) render(indent int) string {
+func (l literal) render(indent int, rec Recorder) string {
 	return formatLiteral(l.value)
 }
 
 type nullLiteral struct{}
 
-func (n nullLiteral) render(indent int) string {
+func (n nullLiteral) render(indent int, rec Recorder) string {
 	return "null"
 }
 
@@ -31,7 +31,7 @@ type operator struct {
 	op string
 }
 
-func (o operator) render(indent int) string {
+func (o operator) render(indent int, rec Recorder) string {
 	switch o.op {
 	case ".", "++", "--", "!", ",":
 		return o.op
@@ -44,7 +44,7 @@ type unaryOp struct {
 	op string
 }
 
-func (u unaryOp) render(indent int) string {
+func (u unaryOp) render(indent int, rec Recorder) string {
 	return u.op
 }
 
@@ -53,7 +53,7 @@ type varDecl struct {
 	name string
 }
 
-func (v varDecl) render(indent int) string {
+func (v varDecl) render(indent int, rec Recorder) string {
 	return fmt.Sprintf("%s %s", v.kind, v.name)
 }
 
@@ -61,19 +61,19 @@ type indexAccess struct {
 	expr *Statement
 }
 
-func (i indexAccess) render(indent int) string {
-	return fmt.Sprintf("[%s]", i.expr.render(indent))
+func (i indexAccess) render(indent int, rec Recorder) string {
+	return fmt.Sprintf("[%s]", i.expr.render(indent, rec))
 }
 
 type call struct {
 	args []*Statement
 }
 
-func (c call) render(indent int) string {
+func (c call) render(indent int, rec Recorder) string {
 	var args []string
 	for _, arg := range c.args {
 		if arg != nil {
-			args = append(args, arg.render(indent))
+			args = append(args, arg.render(indent, rec))
 		}
 	}
 
@@ -84,19 +84,19 @@ type parens struct {
 	inner *Statement
 }
 
-func (p parens) render(indent int) string {
-	return fmt.Sprintf("(%s)", p.inner.render(indent))
+func (p parens) render(indent int, rec Recorder) string {
+	return fmt.Sprintf("(%s)", p.inner.render(indent, rec))
 }
 
 type array struct {
 	elements []*Statement
 }
 
-func (a array) render(indent int) string {
+func (a array) render(indent int, rec Recorder) string {
 	var elems []string
 	for _, elem := range a.elements {
 		if elem != nil {
-			elems = append(elems, elem.render(indent))
+			elems = append(elems, elem.render(indent, rec))
 		}
 	}
 
@@ -107,7 +107,7 @@ type object struct {
 	pairs []KeyValue
 }
 
-func (o object) render(indent int) string {
+func (o object) render(indent int, rec Recorder) string {
 	if len(o.pairs) == 0 {
 		return "{}"
 	}
@@ -116,7 +116,7 @@ func (o object) render(indent int) string {
 	for _, kv := range o.pairs {
 		value := ""
 		if kv.Value != nil {
-			value = kv.Value.render(indent + 1)
+			value = kv.Value.render(indent + 1, rec)
 		}
 
 		pairs = append(pairs, fmt.Sprintf("%s: %s", kv.Key, value))
@@ -140,19 +140,19 @@ type returnStmt struct {
 	expr []*Statement
 }
 
-func (r returnStmt) render(indent int) string {
+func (r returnStmt) render(indent int, rec Recorder) string {
 	if len(r.expr) == 0 {
 		return "return"
 	}
 
 	if len(r.expr) == 1 {
-		return fmt.Sprintf("return %s", r.expr[0].render(indent))
+		return fmt.Sprintf("return %s", r.expr[0].render(indent, rec))
 	}
 
 	var exprs []string
 	for _, e := range r.expr {
 		if e != nil {
-			exprs = append(exprs, e.render(indent))
+			exprs = append(exprs, e.render(indent, rec))
 		}
 	}
 
@@ -163,7 +163,7 @@ type simpleStmt struct {
 	text string
 }
 
-func (s simpleStmt) render(indent int) string {
+func (s simpleStmt) render(indent int, rec Recorder) string {
 	return s.text
 }
 
@@ -171,8 +171,8 @@ type throwStmt struct {
 	expr *Statement
 }
 
-func (t throwStmt) render(indent int) string {
-	return fmt.Sprintf("throw %s", t.expr.render(indent))
+func (t throwStmt) render(indent int, rec Recorder) string {
+	return fmt.Sprintf("throw %s", t.expr.render(indent, rec))
 }
 
 type ifStmt struct {
@@ -181,14 +181,15 @@ type ifStmt struct {
 	elseBody []Code
 }
 
-func (i ifStmt) render(indent int) string {
+func (i ifStmt) render(indent int, rec Recorder) string {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("if (%s) {\n", i.cond.render(indent)))
+	sb.WriteString(fmt.Sprintf("if (%s) {\n", i.cond.render(indent, rec)))
 	for _, stmt := range i.thenBody {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
-			sb.WriteString(stmt.render(indent + 1))
+			recordCodePos(rec, sb.Len(), stmt)
+			sb.WriteString(stmt.render(indent + 1, rec))
 			sb.WriteString(";\n")
 		}
 	}
@@ -200,7 +201,8 @@ func (i ifStmt) render(indent int) string {
 		for _, stmt := range i.elseBody {
 			if stmt != nil {
 				sb.WriteString(indentStr(indent + 1))
-				sb.WriteString(stmt.render(indent + 1))
+				recordCodePos(rec, sb.Len(), stmt)
+				sb.WriteString(stmt.render(indent + 1, rec))
 				sb.WriteString(";\n")
 			}
 		}
@@ -218,22 +220,22 @@ type forStmt struct {
 	body []Code
 }
 
-func (f forStmt) render(indent int) string {
+func (f forStmt) render(indent int, rec Recorder) string {
 	var sb strings.Builder
 
 	initStr := ""
 	if f.init != nil {
-		initStr = f.init.render(indent)
+		initStr = f.init.render(indent, rec)
 	}
 
 	condStr := ""
 	if f.cond != nil {
-		condStr = f.cond.render(indent)
+		condStr = f.cond.render(indent, rec)
 	}
 
 	postStr := ""
 	if f.post != nil {
-		postStr = f.post.render(indent)
+		postStr = f.post.render(indent, rec)
 	}
 
 	if f.cond == nil && f.post == nil {
@@ -245,7 +247,8 @@ func (f forStmt) render(indent int) string {
 	for _, stmt := range f.body {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
-			sb.WriteString(stmt.render(indent + 1))
+			recordCodePos(rec, sb.Len(), stmt)
+			sb.WriteString(stmt.render(indent + 1, rec))
 			sb.WriteString(";\n")
 		}
 	}
@@ -260,14 +263,15 @@ type whileStmt struct {
 	body []Code
 }
 
-func (w whileStmt) render(indent int) string {
+func (w whileStmt) render(indent int, rec Recorder) string {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("while (%s) {\n", w.cond.render(indent)))
+	sb.WriteString(fmt.Sprintf("while (%s) {\n", w.cond.render(indent, rec)))
 	for _, stmt := range w.body {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
-			sb.WriteString(stmt.render(indent + 1))
+			recordCodePos(rec, sb.Len(), stmt)
+			sb.WriteString(stmt.render(indent + 1, rec))
 			sb.WriteString(";\n")
 		}
 	}
@@ -284,7 +288,7 @@ type funcDecl struct {
 	isAsync bool
 }
 
-func (f funcDecl) render(indent int) string {
+func (f funcDecl) render(indent int, rec Recorder) string {
 	var sb strings.Builder
 
 	prefix := "function"
@@ -298,7 +302,8 @@ func (f funcDecl) render(indent int) string {
 	for _, stmt := range f.body {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
-			sb.WriteString(stmt.render(indent + 1))
+			recordCodePos(rec, sb.Len(), stmt)
+			sb.WriteString(stmt.render(indent + 1, rec))
 			sb.WriteString(";\n")
 		}
 	}
@@ -314,7 +319,7 @@ type arrowFunc struct {
 	isAsync bool
 }
 
-func (a arrowFunc) render(indent int) string {
+func (a arrowFunc) render(indent int, rec Recorder) string {
 	var sb strings.Builder
 
 	if a.isAsync {
@@ -332,7 +337,7 @@ func (a arrowFunc) render(indent int) string {
 	if len(a.body) == 1 {
 		sb.WriteString("{\n")
 		sb.WriteString(indentStr(indent + 1))
-		sb.WriteString(a.body[0].render(indent + 1))
+		sb.WriteString(a.body[0].render(indent + 1, rec))
 		sb.WriteString(";\n")
 		sb.WriteString(indentStr(indent) + "}")
 	} else {
@@ -340,7 +345,8 @@ func (a arrowFunc) render(indent int) string {
 		for _, stmt := range a.body {
 			if stmt != nil {
 				sb.WriteString(indentStr(indent + 1))
-				sb.WriteString(stmt.render(indent + 1))
+				recordCodePos(rec, sb.Len(), stmt)
+				sb.WriteString(stmt.render(indent + 1, rec))
 				sb.WriteString(";\n")
 			}
 		}
@@ -355,7 +361,7 @@ type comment struct {
 	text string
 }
 
-func (c comment) render(indent int) string {
+func (c comment) render(indent int, rec Recorder) string {
 	return fmt.Sprintf("// %s", c.text)
 }
 
@@ -363,7 +369,7 @@ type blockComment struct {
 	text string
 }
 
-func (b blockComment) render(indent int) string {
+func (b blockComment) render(indent int, rec Recorder) string {
 	lines := strings.Split(b.text, "\n")
 	if len(lines) == 1 {
 		return fmt.Sprintf("/* %s */", b.text)
@@ -387,6 +393,32 @@ type rawText struct {
 	text string
 }
 
-func (r rawText) render(indent int) string {
+func (r rawText) render(indent int, rec Recorder) string {
+	return r.text
+}
+
+// rawPositionedText is a rawText that also carries a list of
+// (byteOffset → sourcePosition) mappings. When rendered with a
+// non-nil Recorder each mapping is reported so downstream source-
+// map building can plant a mapping at that offset. Mappings are
+// interpreted relative to the start of this item's rendered
+// output — the recorder that outer callers pass in is expected to
+// translate to whatever coordinate system it uses.
+type rawPositionedText struct {
+	text     string
+	mappings []NestedMap
+}
+
+func (r rawPositionedText) render(indent int, rec Recorder) string {
+	if rec != nil {
+		for _, m := range r.mappings {
+			if m.Pos == nil {
+				continue
+			}
+
+			rec.Record(m.ByteOffset, m.Pos)
+		}
+	}
+
 	return r.text
 }
