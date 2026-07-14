@@ -300,9 +300,81 @@ func (m *mux) handleIDEFrame(payload []byte) {
 		m.dispatchMergeBoth(ideSeq, command, payload)
 	case "threads":
 		m.dispatchMergeBoth(ideSeq, command, payload)
+	case "setBreakpoints", "setFunctionBreakpoints", "setInstructionBreakpoints", "setDataBreakpoints", "setExceptionBreakpoints":
+		m.dispatchBroadcast(ideSeq, command, payload)
+	case "stackTrace", "continue", "next", "stepIn", "stepOut", "pause", "reverseContinue", "stepBack", "goto":
+		m.dispatchByThreadID(ideSeq, command, payload, msg)
 	default:
 		m.dispatchBroadcast(ideSeq, command, payload)
 	}
+}
+
+// dispatchByThreadID routes a request whose arguments carry a
+// threadId. Backend-owned threads (id >= BackendThreadOffset)
+// go to backend after the offset is subtracted; anything else
+// goes to frontend. If no threadId is present, falls back to a
+// broadcast so unusual clients still see some behaviour.
+func (m *mux) dispatchByThreadID(ideSeq int, command string, payload []byte, msg map[string]any) {
+	args, _ := msg["arguments"].(map[string]any)
+
+	tid, hadTID := extractThreadID(args)
+	if !hadTID {
+		m.dispatchBroadcast(ideSeq, command, payload)
+		return
+	}
+
+	if tid >= BackendThreadOffset {
+		args["threadId"] = tid - BackendThreadOffset
+		msg["arguments"] = args
+		payload2, err := json.Marshal(msg)
+		if err == nil {
+			payload = payload2
+		}
+
+		m.dispatchToSide(ideSeq, command, payload, sideBack)
+		return
+	}
+
+	m.dispatchToSide(ideSeq, command, payload, sideFront)
+}
+
+func extractThreadID(args map[string]any) (int, bool) {
+	if args == nil {
+		return 0, false
+	}
+
+	if v, ok := args["threadId"]; ok {
+		return intAtVal(v), true
+	}
+
+	return 0, false
+}
+
+// dispatchToSide forwards a request to exactly one child and
+// records that only that side needs to respond before mux
+// forwards a response to the IDE.
+func (m *mux) dispatchToSide(ideSeq int, command string, payload []byte, target side) {
+	childSeq := m.takeSeq()
+
+	pending := &pendingIDE{
+		ideSeq:    ideSeq,
+		command:   command,
+		needFront: target == sideFront,
+		needBack:  target == sideBack,
+		frontSeq:  childSeq,
+		backSeq:   childSeq,
+	}
+
+	m.pendingMu.Lock()
+	m.pending[childSeq] = pending
+	m.pendingMu.Unlock()
+
+	dst := m.frontIn
+	if target == sideBack {
+		dst = m.backIn
+	}
+
+	m.writeChildReseq(dst, payload, childSeq)
 }
 
 // dispatchMergeBoth forwards one IDE request to both children
@@ -440,14 +512,22 @@ func (m *mux) handleChildResponse(msg map[string]any, from side, payload []byte)
 		pending.backResp = &resp
 	}
 
-	if pending.frontResp == nil || pending.backResp == nil {
+	frontDone := !pending.needFront || pending.frontResp != nil
+	backDone := !pending.needBack || pending.backResp != nil
+
+	if !frontDone || !backDone {
 		m.pendingMu.Lock()
 		other := pending.backSeq
 		if from == sideBack {
 			other = pending.frontSeq
 		}
 
-		m.pending[other] = pending
+		if other != reqSeq {
+			m.pending[other] = pending
+		} else {
+			m.pending[reqSeq] = pending
+		}
+
 		m.pendingMu.Unlock()
 		return
 	}
@@ -456,33 +536,51 @@ func (m *mux) handleChildResponse(msg map[string]any, from side, payload []byte)
 }
 
 func (m *mux) emitMergedResponse(p *pendingIDE) {
-	success := true
+	front := p.frontResp
+	back := p.backResp
 
-	messages := []string{}
-	if !p.frontResp.Success {
-		success = false
-		if p.frontResp.Message != "" {
-			messages = append(messages, "frontend: "+p.frontResp.Message)
-		}
+	if p.needFront && !p.needBack {
+		m.writeIDEFrame(mkResponse(m.takeSeq(), p.ideSeq, p.command, front))
+		return
 	}
 
-	if !p.backResp.Success {
-		success = false
-		if p.backResp.Message != "" {
-			messages = append(messages, "backend: "+p.backResp.Message)
-		}
+	if p.needBack && !p.needFront {
+		m.writeIDEFrame(mkResponse(m.takeSeq(), p.ideSeq, p.command, back))
+		return
+	}
+
+	success := (front != nil && front.Success) || (back != nil && back.Success)
+
+	messages := []string{}
+	if front != nil && !front.Success && front.Message != "" {
+		messages = append(messages, "frontend: "+front.Message)
+	}
+
+	if back != nil && !back.Success && back.Message != "" {
+		messages = append(messages, "backend: "+back.Message)
 	}
 
 	msg := ""
-	for i, mm := range messages {
-		if i > 0 {
-			msg += "; "
-		}
+	if !success {
+		for i, mm := range messages {
+			if i > 0 {
+				msg += "; "
+			}
 
-		msg += mm
+			msg += mm
+		}
 	}
 
-	body := m.mergeBody(p.command, p.frontResp.Body, p.backResp.Body)
+	var frontBody, backBody any
+	if front != nil {
+		frontBody = front.Body
+	}
+
+	if back != nil {
+		backBody = back.Body
+	}
+
+	body := m.mergeBody(p.command, frontBody, backBody, front, back)
 
 	resp := dap.Response{
 		Seq:        m.takeSeq(),
@@ -497,23 +595,74 @@ func (m *mux) emitMergedResponse(p *pendingIDE) {
 	m.writeIDEFrame(resp)
 }
 
-func (m *mux) mergeBody(command string, frontBody, backBody any) any {
+func mkResponse(seq, reqSeq int, command string, source *dap.Response) dap.Response {
+	if source == nil {
+		return dap.Response{
+			Seq: seq, Type: "response", RequestSeq: reqSeq,
+			Success: false, Command: command,
+			Message: "no response from child",
+		}
+	}
+
+	return dap.Response{
+		Seq: seq, Type: "response", RequestSeq: reqSeq,
+		Success: source.Success,
+		Command: command,
+		Message: source.Message,
+		Body:    source.Body,
+	}
+}
+
+func (m *mux) mergeBody(command string, frontBody, backBody any, front, back *dap.Response) any {
 	switch command {
 	case "initialize":
-		front, _ := frontBody.(map[string]any)
-		back, _ := backBody.(map[string]any)
-		return intersectCapabilities(front, back)
+		fb, _ := frontBody.(map[string]any)
+		bb, _ := backBody.(map[string]any)
+		return intersectCapabilities(fb, bb)
 	case "threads":
-		front, _ := frontBody.(map[string]any)
-		back, _ := backBody.(map[string]any)
-		return mergeThreadsBodies(front, back)
+		fb, _ := frontBody.(map[string]any)
+		bb, _ := backBody.(map[string]any)
+		return mergeThreadsBodies(fb, bb)
+	case "setBreakpoints", "setFunctionBreakpoints", "setInstructionBreakpoints", "setDataBreakpoints":
+		return mergeBreakpointBodies(frontBody, backBody)
 	default:
+		if front != nil && front.Success {
+			return frontBody
+		}
+
+		if back != nil && back.Success {
+			return backBody
+		}
+
 		if frontBody != nil {
 			return frontBody
 		}
 
 		return backBody
 	}
+}
+
+// mergeBreakpointBodies concatenates the breakpoints arrays
+// from both sides. Each child was asked to place BPs; a child
+// that couldn't match the source returned an empty (or error)
+// entry. Concatenation is the sensible union — the IDE just
+// wants to see which of its requested breakpoints stuck.
+func mergeBreakpointBodies(frontBody, backBody any) map[string]any {
+	all := []any{}
+
+	if fm, ok := frontBody.(map[string]any); ok {
+		if bps, ok := fm["breakpoints"].([]any); ok {
+			all = append(all, bps...)
+		}
+	}
+
+	if bm, ok := backBody.(map[string]any); ok {
+		if bps, ok := bm["breakpoints"].([]any); ok {
+			all = append(all, bps...)
+		}
+	}
+
+	return map[string]any{"breakpoints": all}
 }
 
 func intersectCapabilities(front, back map[string]any) map[string]any {

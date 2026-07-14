@@ -424,6 +424,39 @@ func waitResponse(t *testing.T, out *syncBuffer, command string, timeout time.Du
 	return dap.Response{}
 }
 
+// waitResponseSeq is waitResponse with a specific request_seq
+// filter — required when the test issues multiple requests with
+// the same command and the buffer holds prior responses that
+// would falsely match.
+func waitResponseSeq(t *testing.T, out *syncBuffer, command string, requestSeq int, timeout time.Duration) dap.Response {
+	t.Helper()
+
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		data := out.Bytes()
+		r := bufio.NewReader(bytes.NewReader(data))
+		for {
+			payload, err := dap.ReadMessage(r)
+			if err != nil {
+				break
+			}
+
+			var msg map[string]any
+			_ = json.Unmarshal(payload, &msg)
+			if msg["type"] == "response" && msg["command"] == command && intAtVal(msg["request_seq"]) == requestSeq {
+				var resp dap.Response
+				_ = json.Unmarshal(payload, &resp)
+				return resp
+			}
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	t.Fatalf("timeout waiting for response %s (request_seq=%d)", command, requestSeq)
+	return dap.Response{}
+}
+
 func waitEvent(t *testing.T, out *syncBuffer, event string, timeout time.Duration) dap.Event {
 	t.Helper()
 
