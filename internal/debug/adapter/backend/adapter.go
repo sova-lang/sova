@@ -140,6 +140,10 @@ func (a *adapter) ideToDelve() error {
 			return fmt.Errorf("ide read: %w", err)
 		}
 
+		if handled := a.maybeAnswerLocally(payload); handled {
+			continue
+		}
+
 		payload = a.preprocessIDEFrame(payload)
 
 		a.dlvWriteMu.Lock()
@@ -183,6 +187,66 @@ func (a *adapter) delveToIDE() error {
 
 		a.maybeKickWireTraceProbe(payload)
 	}
+}
+
+// maybeAnswerLocally intercepts Sova-specific DAP requests
+// that dlv doesn't understand and answers them from the adapter
+// itself so the mux's broadcast+first-success routing gets a
+// well-formed response from both sides instead of a dlv error.
+// Returns true iff the frame was handled locally.
+func (a *adapter) maybeAnswerLocally(payload []byte) bool {
+	var msg map[string]any
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return false
+	}
+
+	if strAt(msg, "type") != "request" {
+		return false
+	}
+
+	switch strAt(msg, "command") {
+	case "sovaReactiveFields":
+		return a.answerSovaReactiveFields(msg)
+	}
+
+	return false
+}
+
+func (a *adapter) answerSovaReactiveFields(msg map[string]any) bool {
+	fields := []map[string]any{}
+	if a.opts.Mapper != nil {
+		for _, r := range a.opts.Mapper.ReactiveFields() {
+			fields = append(fields, map[string]any{
+				"owner":    r.Owner,
+				"field":    r.Field,
+				"setter":   r.Setter,
+				"observer": r.Observer,
+			})
+		}
+	}
+
+	resp := map[string]any{
+		"seq":         0,
+		"type":        "response",
+		"request_seq": intAt(msg, "seq"),
+		"success":     true,
+		"command":     "sovaReactiveFields",
+		"body":        map[string]any{"fields": fields},
+	}
+
+	out, err := json.Marshal(resp)
+	if err != nil {
+		return true
+	}
+
+	a.ideWriteMu.Lock()
+	defer a.ideWriteMu.Unlock()
+
+	if err := dap.WriteMessage(a.opts.Writer, out); err != nil {
+		a.log("backend: send sovaReactiveFields: %v", err)
+	}
+
+	return true
 }
 
 // consumeProbeResponse routes dlv responses whose request_seq

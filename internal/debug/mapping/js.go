@@ -198,6 +198,27 @@ func (m *JSMapper) Sources() []string {
 	return m.sm.Sources
 }
 
+// ReactiveFields lifts the sidecar's Reactive list into the
+// target-agnostic shape adapters consume. Empty when no doc
+// is loaded.
+func (m *JSMapper) ReactiveFields() []ReactiveFieldInfo {
+	if m == nil || m.doc == nil {
+		return nil
+	}
+
+	out := make([]ReactiveFieldInfo, 0, len(m.doc.Reactive))
+	for _, r := range m.doc.Reactive {
+		out = append(out, ReactiveFieldInfo{
+			Owner:    r.Owner,
+			Field:    r.Field,
+			Setter:   r.Setter,
+			Observer: r.Observer,
+		})
+	}
+
+	return out
+}
+
 // TargetFileMarker is the generated-file name (usually
 // "output.js") the Mapper considers 'the target'.
 func (m *JSMapper) TargetFileMarker() string {

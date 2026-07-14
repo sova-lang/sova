@@ -75,6 +75,21 @@ type Mapper interface {
 	Sources() []string
 
 	TargetFileMarker() string
+
+	ReactiveFields() []ReactiveFieldInfo
+}
+
+// ReactiveFieldInfo is one entry from the sidecar's Reactive
+// list, exposed to debug adapters so they can render Phase-6
+// "which reactive fields exist" surfaces.
+type ReactiveFieldInfo struct {
+	Owner string
+
+	Field string
+
+	Setter string
+
+	Observer string
 }
 
 var (

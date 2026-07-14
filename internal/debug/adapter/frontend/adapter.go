@@ -197,6 +197,8 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 		return false, a.handlePause(ctx, req)
 	case "evaluate":
 		return false, a.handleEvaluate(ctx, req)
+	case "sovaReactiveFields":
+		return false, a.handleSovaReactiveFields(req)
 	case "threads":
 		return false, a.handleThreads(req)
 	case "disconnect":
@@ -320,6 +322,35 @@ func (a *adapter) installReactiveHook(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// handleSovaReactiveFields is the mux-facing surface for
+// Phase 6 M-B: returns the sidecar's static catalogue of every
+// @reactive field the compiler knows about so an IDE plugin can
+// render the list (or use it to install "break on mutation"
+// filters). Payload shape:
+//
+//   { "fields": [
+//       {"owner": "...", "field": "...",
+//        "setter": "...", "observer": "..."},
+//       ...
+//   ] }
+//
+// Empty fields array when no sidecar / no mapper.
+func (a *adapter) handleSovaReactiveFields(req *dap.Request) error {
+	fields := []map[string]any{}
+	if a.mapper != nil {
+		for _, r := range a.mapper.ReactiveFields() {
+			fields = append(fields, map[string]any{
+				"owner":    r.Owner,
+				"field":    r.Field,
+				"setter":   r.Setter,
+				"observer": r.Observer,
+			})
+		}
+	}
+
+	return a.respondOK(req, map[string]any{"fields": fields})
 }
 
 // onReactiveBinding is invoked once per Runtime.bindingCalled

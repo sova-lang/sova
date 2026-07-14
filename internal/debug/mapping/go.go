@@ -403,6 +403,27 @@ func (m *GoMapper) Sources() []string {
 	return m.sovaSources
 }
 
+// ReactiveFields lifts the sidecar's Reactive list into the
+// target-agnostic shape adapters consume. Empty when no doc
+// is loaded.
+func (m *GoMapper) ReactiveFields() []ReactiveFieldInfo {
+	if m == nil || m.doc == nil {
+		return nil
+	}
+
+	out := make([]ReactiveFieldInfo, 0, len(m.doc.Reactive))
+	for _, r := range m.doc.Reactive {
+		out = append(out, ReactiveFieldInfo{
+			Owner:    r.Owner,
+			Field:    r.Field,
+			Setter:   r.Setter,
+			Observer: r.Observer,
+		})
+	}
+
+	return out
+}
+
 // TargetFileMarker is the base name of the output.go the mapper
 // was built from — the backend adapter uses it to rewrite
 // source references in DAP frames it forwards to Delve.
