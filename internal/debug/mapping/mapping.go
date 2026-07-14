@@ -76,3 +76,8 @@ type Mapper interface {
 
 	TargetFileMarker() string
 }
+
+var (
+	_ Mapper = (*JSMapper)(nil)
+	_ Mapper = (*GoMapper)(nil)
+)
