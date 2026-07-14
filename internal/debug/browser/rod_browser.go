@@ -189,12 +189,29 @@ func (b *rodBrowser) subscribeEvents(page *rod.Page) {
 
 				name := f.FunctionName
 
+				scopes := make([]CDPScope, 0, len(f.ScopeChain))
+				for _, s := range f.ScopeChain {
+					sc := CDPScope{Type: string(s.Type), Name: s.Name}
+					if s.Object != nil {
+						sc.ObjectID = string(s.Object.ObjectID)
+					}
+
+					scopes = append(scopes, sc)
+				}
+
+				var this *CDPRemoteObject
+				if f.This != nil {
+					this = convertRemoteObject(f.This)
+				}
+
 				frames = append(frames, CDPFrame{
 					CallFrameID:  string(f.CallFrameID),
 					FunctionName: name,
 					URL:          url,
 					LineNumber:   line,
 					ColumnNumber: col,
+					ScopeChain:   scopes,
+					This:         this,
 				})
 			}
 
@@ -263,6 +280,58 @@ func (b *rodBrowser) SetBreakpointByURL(ctx context.Context, spec BreakpointSpec
 	}
 
 	return BreakpointHandle{ID: string(res.BreakpointID), Locations: locs}, nil
+}
+
+func (b *rodBrowser) GetProperties(ctx context.Context, objectID string) ([]CDPProperty, error) {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return nil, errors.New("browser: not navigated")
+	}
+
+	res, err := (&proto.RuntimeGetProperties{
+		ObjectID:      proto.RuntimeRemoteObjectID(objectID),
+		OwnProperties: true,
+	}).Call(page)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]CDPProperty, 0, len(res.Result))
+	for _, p := range res.Result {
+		prop := CDPProperty{Name: p.Name, Writable: p.Writable, Enumerable: p.Enumerable}
+		if p.Value != nil {
+			prop.Value = convertRemoteObject(p.Value)
+		}
+
+		out = append(out, prop)
+	}
+
+	return out, nil
+}
+
+func convertRemoteObject(ro *proto.RuntimeRemoteObject) *CDPRemoteObject {
+	if ro == nil {
+		return nil
+	}
+
+	out := &CDPRemoteObject{
+		Type:        string(ro.Type),
+		Subtype:     string(ro.Subtype),
+		ClassName:   ro.ClassName,
+		ObjectID:    string(ro.ObjectID),
+		Description: ro.Description,
+	}
+
+	if !ro.Value.Nil() {
+		if raw, err := ro.Value.MarshalJSON(); err == nil {
+			out.Value = raw
+		}
+	}
+
+	return out
 }
 
 func (b *rodBrowser) RemoveBreakpoint(ctx context.Context, id string) error {

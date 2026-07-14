@@ -268,3 +268,63 @@ type ContinueArguments struct {
 type ContinueResponseBody struct {
 	AllThreadsContinued bool `json:"allThreadsContinued,omitempty"`
 }
+
+// ScopesArguments is the request body for scopes.
+type ScopesArguments struct {
+	FrameID int `json:"frameId"`
+}
+
+// Scope is one entry in the scopes response.
+type Scope struct {
+	Name string `json:"name"`
+
+	PresentationHint string `json:"presentationHint,omitempty"`
+
+	VariablesReference int `json:"variablesReference"`
+
+	NamedVariables int `json:"namedVariables,omitempty"`
+
+	IndexedVariables int `json:"indexedVariables,omitempty"`
+
+	Expensive bool `json:"expensive"`
+
+	Source *Source `json:"source,omitempty"`
+}
+
+// ScopesResponseBody wraps the scope list.
+type ScopesResponseBody struct {
+	Scopes []Scope `json:"scopes"`
+}
+
+// VariablesArguments is the request body for variables.
+type VariablesArguments struct {
+	VariablesReference int `json:"variablesReference"`
+
+	Filter string `json:"filter,omitempty"`
+
+	Start int `json:"start,omitempty"`
+
+	Count int `json:"count,omitempty"`
+}
+
+// Variable is one entry in the variables response.
+type Variable struct {
+	Name string `json:"name"`
+
+	Value string `json:"value"`
+
+	Type string `json:"type,omitempty"`
+
+	VariablesReference int `json:"variablesReference"`
+
+	NamedVariables int `json:"namedVariables,omitempty"`
+
+	IndexedVariables int `json:"indexedVariables,omitempty"`
+
+	EvaluateName string `json:"evaluateName,omitempty"`
+}
+
+// VariablesResponseBody wraps the variable list.
+type VariablesResponseBody struct {
+	Variables []Variable `json:"variables"`
+}

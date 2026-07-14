@@ -30,6 +30,8 @@ type Browser interface {
 	OnResumed(fn ResumedHandler)
 
 	Resume(ctx context.Context) error
+
+	GetProperties(ctx context.Context, objectID string) ([]CDPProperty, error)
 }
 
 // PausedHandler is invoked once for every Debugger.paused CDP
@@ -68,6 +70,51 @@ type CDPFrame struct {
 	LineNumber int
 
 	ColumnNumber int
+
+	ScopeChain []CDPScope
+
+	This *CDPRemoteObject
+}
+
+// CDPScope is one scope entry inside a CallFrame.ScopeChain.
+// Type is one of 'global', 'local', 'with', 'closure',
+// 'catch', 'block', 'script', 'eval', 'module',
+// 'wasm-expression-stack'. ObjectID references the CDP
+// RemoteObject holding the scope's bindings.
+type CDPScope struct {
+	Type string
+
+	Name string
+
+	ObjectID string
+}
+
+// CDPRemoteObject is Sova's Browser-layer view of one CDP
+// Runtime.RemoteObject. Only fields the adapter actually looks
+// at survive here — CDP has ~15 more we deliberately drop.
+type CDPRemoteObject struct {
+	Type string
+
+	Subtype string
+
+	ClassName string
+
+	ObjectID string
+
+	Description string
+
+	Value []byte
+}
+
+// CDPProperty is one property returned by Runtime.getProperties.
+type CDPProperty struct {
+	Name string
+
+	Value *CDPRemoteObject
+
+	Writable bool
+
+	Enumerable bool
 }
 
 // BreakpointSpec captures everything CDP's Debugger.setBreakpointByUrl

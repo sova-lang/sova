@@ -37,6 +37,10 @@ type Fake struct {
 	resumedFn ResumedHandler
 
 	ResumeErr error
+
+	Properties map[string][]CDPProperty
+
+	GetPropertiesErr error
 }
 
 // Launch records the call and returns LaunchErr. Double-launch
@@ -158,6 +162,26 @@ func (f *Fake) TriggerResumed(ctx context.Context) {
 	if fn != nil {
 		fn(ctx)
 	}
+}
+
+// GetProperties returns the props stashed for objectID in
+// Fake.Properties, or a hard-coded empty slice when unset. Real
+// tests populate Properties directly with the shape they want
+// to see.
+func (f *Fake) GetProperties(ctx context.Context, objectID string) ([]CDPProperty, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, "getProperties:"+objectID)
+	if f.GetPropertiesErr != nil {
+		return nil, f.GetPropertiesErr
+	}
+
+	if props, ok := f.Properties[objectID]; ok {
+		return props, nil
+	}
+
+	return []CDPProperty{}, nil
 }
 
 // Close records the call and returns CloseErr.

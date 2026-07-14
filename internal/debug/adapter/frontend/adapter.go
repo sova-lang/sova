@@ -24,6 +24,7 @@ import (
 
 	"sova/internal/debug/browser"
 	"sova/internal/debug/dap"
+	"sova/internal/debug/sidecar"
 	"sova/internal/debug/sourcemap"
 )
 
@@ -56,12 +57,13 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	a := &adapter{
-		opts:       opts,
-		reader:     bufio.NewReader(opts.Reader),
-		out:        opts.Writer,
-		nextSeq:    1,
-		log:        opts.Logger,
-		bpBySource: map[string][]string{},
+		opts:        opts,
+		reader:      bufio.NewReader(opts.Reader),
+		out:         opts.Writer,
+		nextSeq:     1,
+		log:         opts.Logger,
+		bpBySource:  map[string][]string{},
+		varRefTable: map[int]varRefEntry{},
 	}
 	if a.log == nil {
 		a.log = func(string, ...any) {}
@@ -94,6 +96,12 @@ type adapter struct {
 	pausedMu    sync.Mutex
 	pausedFrames []frameEntry
 	nextFrameID  int
+
+	sidecarDoc *sidecar.Doc
+
+	varRefMu    sync.Mutex
+	varRefTable map[int]varRefEntry
+	nextVarRef  int
 }
 
 type frameEntry struct {
@@ -103,6 +111,12 @@ type frameEntry struct {
 	line           int
 	column         int
 	cdpCallFrameID string
+	scopeChain     []browser.CDPScope
+}
+
+type varRefEntry struct {
+	kind     string
+	objectID string
 }
 
 func (a *adapter) loop(ctx context.Context) error {
@@ -160,6 +174,10 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 		return false, a.handleSetBreakpoints(ctx, req)
 	case "stackTrace":
 		return false, a.handleStackTrace(req)
+	case "scopes":
+		return false, a.handleScopes(ctx, req)
+	case "variables":
+		return false, a.handleVariables(ctx, req)
 	case "continue":
 		return false, a.handleContinue(ctx, req)
 	case "threads":
@@ -204,6 +222,10 @@ func (a *adapter) handleLaunch(ctx context.Context, req *dap.Request) error {
 		return a.respondError(req, "sourceMapLoad", err.Error())
 	}
 
+	if err := a.loadSidecar(args); err != nil {
+		a.log("frontend: sidecar load: %v", err)
+	}
+
 	if err := a.opts.Browser.Launch(ctx); err != nil {
 		return a.respondError(req, "browserLaunchFailed", err.Error())
 	}
@@ -233,6 +255,7 @@ func (a *adapter) onPaused(ctx context.Context, ev browser.PausedEvent) {
 			line:           f.LineNumber + 1,
 			column:         f.ColumnNumber + 1,
 			cdpCallFrameID: f.CallFrameID,
+			scopeChain:     f.ScopeChain,
 		}
 
 		if a.smIndex != nil {
@@ -258,6 +281,8 @@ func (a *adapter) onPaused(ctx context.Context, ev browser.PausedEvent) {
 	a.pausedFrames = frames
 	a.pausedMu.Unlock()
 
+	a.resetVarRefs()
+
 	body := dap.StoppedEventBody{
 		Reason:            dapStopReason(ev.Reason),
 		ThreadID:          1,
@@ -273,6 +298,8 @@ func (a *adapter) onResumed(ctx context.Context) {
 	a.pausedMu.Lock()
 	a.pausedFrames = nil
 	a.pausedMu.Unlock()
+
+	a.resetVarRefs()
 
 	if err := a.sendEvent("continued", dap.ContinuedEventBody{ThreadID: 1, AllThreadsContinued: true}); err != nil {
 		a.log("frontend: send continued: %v", err)
@@ -356,6 +383,8 @@ func (a *adapter) handleContinue(ctx context.Context, req *dap.Request) error {
 	a.pausedFrames = nil
 	a.pausedMu.Unlock()
 
+	a.resetVarRefs()
+
 	return a.respondOK(req, dap.ContinueResponseBody{AllThreadsContinued: true})
 }
 
@@ -385,6 +414,220 @@ func (a *adapter) loadSourceMap(args dap.LaunchArguments) error {
 	a.scriptURLRegex = ".*" + regexp.QuoteMeta(fileMarker) + `(\?.*)?$`
 	a.log("frontend: source map loaded (%s, %d sources)", path, len(sm.Sources))
 	return nil
+}
+
+func (a *adapter) loadSidecar(args dap.LaunchArguments) error {
+	path := args.Sidecar
+	if path == "" && args.ProjectRoot != "" {
+		path = filepath.Join(args.ProjectRoot, ".output", "output.js.sova-debug.json")
+	}
+
+	if path == "" {
+		return nil
+	}
+
+	doc, err := sidecar.ParseFile(path)
+	if err != nil {
+		return fmt.Errorf("load %s: %w", path, err)
+	}
+
+	a.sidecarDoc = doc
+	a.log("frontend: sidecar loaded (%s, %d syms)", path, len(doc.Syms))
+	return nil
+}
+
+func (a *adapter) allocVarRef(kind, objectID string) int {
+	if objectID == "" {
+		return 0
+	}
+
+	a.varRefMu.Lock()
+	defer a.varRefMu.Unlock()
+	a.nextVarRef++
+
+	a.varRefTable[a.nextVarRef] = varRefEntry{kind: kind, objectID: objectID}
+	return a.nextVarRef
+}
+
+func (a *adapter) lookupVarRef(id int) (varRefEntry, bool) {
+	a.varRefMu.Lock()
+	defer a.varRefMu.Unlock()
+
+	e, ok := a.varRefTable[id]
+	return e, ok
+}
+
+func (a *adapter) resetVarRefs() {
+	a.varRefMu.Lock()
+	defer a.varRefMu.Unlock()
+
+	a.varRefTable = map[int]varRefEntry{}
+	a.nextVarRef = 0
+}
+
+func (a *adapter) handleScopes(ctx context.Context, req *dap.Request) error {
+	var args dap.ScopesArguments
+	if len(req.Arguments) > 0 {
+		if err := json.Unmarshal(req.Arguments, &args); err != nil {
+			return a.respondError(req, "invalidArgs", err.Error())
+		}
+	}
+
+	a.pausedMu.Lock()
+	var target *frameEntry
+	for i := range a.pausedFrames {
+		if a.pausedFrames[i].id == args.FrameID {
+			target = &a.pausedFrames[i]
+			break
+		}
+	}
+
+	a.pausedMu.Unlock()
+
+	if target == nil {
+		return a.respondError(req, "unknownFrame", fmt.Sprintf("no cached frame with id=%d", args.FrameID))
+	}
+
+	scopes := make([]dap.Scope, 0, len(target.scopeChain))
+	for _, s := range target.scopeChain {
+		if s.ObjectID == "" {
+			continue
+		}
+
+		scopes = append(scopes, dap.Scope{
+			Name:               dapScopeName(s),
+			VariablesReference: a.allocVarRef("scope", s.ObjectID),
+			Expensive:          s.Type == "global",
+		})
+	}
+
+	return a.respondOK(req, dap.ScopesResponseBody{Scopes: scopes})
+}
+
+func dapScopeName(s browser.CDPScope) string {
+	if s.Name != "" {
+		return s.Name
+	}
+
+	switch s.Type {
+	case "local":
+		return "Locals"
+	case "closure":
+		return "Closure"
+	case "block":
+		return "Block"
+	case "global":
+		return "Global"
+	case "script":
+		return "Script"
+	case "catch":
+		return "Catch"
+	case "with":
+		return "With"
+	case "eval":
+		return "Eval"
+	case "module":
+		return "Module"
+	default:
+		if s.Type == "" {
+			return "Scope"
+		}
+
+		return s.Type
+	}
+}
+
+func (a *adapter) handleVariables(ctx context.Context, req *dap.Request) error {
+	var args dap.VariablesArguments
+	if len(req.Arguments) > 0 {
+		if err := json.Unmarshal(req.Arguments, &args); err != nil {
+			return a.respondError(req, "invalidArgs", err.Error())
+		}
+	}
+
+	entry, ok := a.lookupVarRef(args.VariablesReference)
+	if !ok {
+		return a.respondError(req, "unknownReference", fmt.Sprintf("no such variablesReference %d", args.VariablesReference))
+	}
+
+	props, err := a.opts.Browser.GetProperties(ctx, entry.objectID)
+	if err != nil {
+		return a.respondError(req, "getPropertiesFailed", err.Error())
+	}
+
+	vars := make([]dap.Variable, 0, len(props))
+	for _, p := range props {
+		if p.Value == nil {
+			vars = append(vars, dap.Variable{Name: a.demangleName(p.Name), Value: "<no value>"})
+			continue
+		}
+
+		display := renderRemoteValue(p.Value)
+
+		name := a.demangleName(p.Name)
+		typ := a.demangleType(p.Name, p.Value)
+
+		childRef := 0
+		if p.Value.ObjectID != "" && p.Value.Type == "object" {
+			childRef = a.allocVarRef("object", p.Value.ObjectID)
+		}
+
+		vars = append(vars, dap.Variable{
+			Name:               name,
+			Value:              display,
+			Type:               typ,
+			VariablesReference: childRef,
+			EvaluateName:       name,
+		})
+	}
+
+	return a.respondOK(req, dap.VariablesResponseBody{Variables: vars})
+}
+
+func (a *adapter) demangleName(mangled string) string {
+	if a.sidecarDoc == nil {
+		return mangled
+	}
+
+	if sym, ok := a.sidecarDoc.Syms[mangled]; ok && sym.Original != "" {
+		return sym.Original
+	}
+
+	return mangled
+}
+
+func (a *adapter) demangleType(mangled string, ro *browser.CDPRemoteObject) string {
+	if a.sidecarDoc != nil {
+		if sym, ok := a.sidecarDoc.Syms[mangled]; ok && sym.Type != "" {
+			return sym.Type
+		}
+	}
+
+	if ro == nil {
+		return ""
+	}
+
+	if ro.ClassName != "" && ro.Type == "object" {
+		return ro.ClassName
+	}
+
+	return ro.Type
+}
+
+func renderRemoteValue(ro *browser.CDPRemoteObject) string {
+	if ro == nil {
+		return ""
+	}
+
+	if ro.Description != "" {
+		return ro.Description
+	}
+
+	if len(ro.Value) > 0 {
+		return string(ro.Value)
+	}
+
+	return ro.Type
 }
 
 func (a *adapter) handleSetBreakpoints(ctx context.Context, req *dap.Request) error {
