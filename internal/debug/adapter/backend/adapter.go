@@ -78,11 +78,12 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	a := &adapter{
-		opts:       opts,
-		log:        log,
-		ideReader:  bufio.NewReader(opts.Reader),
-		dlvReader:  bufio.NewReader(opts.Delve),
-		disconnect: make(chan struct{}),
+		opts:         opts,
+		log:          log,
+		ideReader:    bufio.NewReader(opts.Reader),
+		dlvReader:    bufio.NewReader(opts.Delve),
+		disconnect:   make(chan struct{}),
+		probePending: map[int]func(payload []byte){},
 	}
 
 	errCh := make(chan error, 2)
@@ -116,7 +117,17 @@ type adapter struct {
 
 	discOnce   sync.Once
 	disconnect chan struct{}
+
+	probeMu      sync.Mutex
+	probePending map[int]func(payload []byte)
+	nextProbeSeq int
 }
+
+// probeSeqBase is a large offset added to every internal probe
+// sequence number so it can't collide with anything the IDE
+// might use. If your IDE picks seq 900_000_000 as its own DAP
+// seq you have bigger problems than this collision.
+const probeSeqBase = 900_000_000
 
 func (a *adapter) ideToDelve() error {
 	for {
@@ -156,6 +167,10 @@ func (a *adapter) delveToIDE() error {
 			return fmt.Errorf("dlv read: %w", err)
 		}
 
+		if handled := a.consumeProbeResponse(payload); handled {
+			continue
+		}
+
 		payload = a.postprocessDelveFrame(payload)
 
 		a.ideWriteMu.Lock()
@@ -165,7 +180,212 @@ func (a *adapter) delveToIDE() error {
 		if werr != nil {
 			return fmt.Errorf("ide write: %w", werr)
 		}
+
+		a.maybeKickWireTraceProbe(payload)
 	}
+}
+
+// consumeProbeResponse routes dlv responses whose request_seq
+// belongs to an internal probe (>= probeSeqBase) to the
+// registered callback instead of forwarding to the IDE. Returns
+// true iff the frame was handled internally.
+func (a *adapter) consumeProbeResponse(payload []byte) bool {
+	var head struct {
+		Type       string `json:"type"`
+		RequestSeq int    `json:"request_seq"`
+	}
+
+	if err := json.Unmarshal(payload, &head); err != nil {
+		return false
+	}
+
+	if head.Type != "response" || head.RequestSeq < probeSeqBase {
+		return false
+	}
+
+	a.probeMu.Lock()
+	cb, ok := a.probePending[head.RequestSeq]
+	delete(a.probePending, head.RequestSeq)
+	a.probeMu.Unlock()
+
+	if !ok {
+		return true
+	}
+
+	cb(payload)
+	return true
+}
+
+// maybeKickWireTraceProbe watches every frame forwarded to the
+// IDE for a stopped event and, when it sees one, fires an
+// asynchronous stackTrace -> evaluate chain against dlv to
+// resolve the current wire trace. On success, emits a custom
+// 'sova-wire-trace' event to the IDE with side='backend'.
+func (a *adapter) maybeKickWireTraceProbe(payload []byte) {
+	var head struct {
+		Type  string         `json:"type"`
+		Event string         `json:"event"`
+		Body  map[string]any `json:"body"`
+	}
+
+	if err := json.Unmarshal(payload, &head); err != nil {
+		return
+	}
+
+	if head.Type != "event" || head.Event != "stopped" {
+		return
+	}
+
+	tid := intAtValStrict(head.Body["threadId"])
+	if tid == 0 {
+		return
+	}
+
+	go a.probeWireTrace(tid)
+}
+
+func (a *adapter) probeWireTrace(threadID int) {
+	stackSeq := a.takeProbeSeq()
+
+	a.probeMu.Lock()
+	a.probePending[stackSeq] = func(stackPayload []byte) {
+		frameID, ok := extractTopFrameID(stackPayload)
+		if !ok {
+			return
+		}
+
+		evalSeq := a.takeProbeSeq()
+
+		a.probeMu.Lock()
+		a.probePending[evalSeq] = func(evalPayload []byte) {
+			trace := extractEvaluateStringResult(evalPayload)
+			if trace == "" {
+				return
+			}
+
+			a.emitWireTraceEvent(trace, threadID)
+		}
+
+		a.probeMu.Unlock()
+
+		a.sendProbeRequest(evalSeq, "evaluate", map[string]any{
+			"expression": "__sovaCurrentWireTrace()",
+			"frameId":    frameID,
+			"context":    "watch",
+		})
+	}
+
+	a.probeMu.Unlock()
+
+	a.sendProbeRequest(stackSeq, "stackTrace", map[string]any{
+		"threadId":   threadID,
+		"startFrame": 0,
+		"levels":     1,
+	})
+}
+
+func (a *adapter) takeProbeSeq() int {
+	a.probeMu.Lock()
+	defer a.probeMu.Unlock()
+
+	a.nextProbeSeq++
+	return probeSeqBase + a.nextProbeSeq
+}
+
+func (a *adapter) sendProbeRequest(seq int, command string, args any) {
+	req := map[string]any{
+		"seq":       seq,
+		"type":      "request",
+		"command":   command,
+		"arguments": args,
+	}
+
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return
+	}
+
+	a.dlvWriteMu.Lock()
+	defer a.dlvWriteMu.Unlock()
+
+	_ = dap.WriteMessage(a.opts.Delve, payload)
+}
+
+func (a *adapter) emitWireTraceEvent(trace string, threadID int) {
+	ev := map[string]any{
+		"seq":   0,
+		"type":  "event",
+		"event": "sova-wire-trace",
+		"body": map[string]any{
+			"side":     "backend",
+			"trace":    trace,
+			"threadId": threadID,
+		},
+	}
+
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+
+	a.ideWriteMu.Lock()
+	defer a.ideWriteMu.Unlock()
+
+	if err := dap.WriteMessage(a.opts.Writer, payload); err != nil {
+		a.log("backend: send sova-wire-trace: %v", err)
+	}
+}
+
+func extractTopFrameID(payload []byte) (int, bool) {
+	var msg map[string]any
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return 0, false
+	}
+
+	body, _ := msg["body"].(map[string]any)
+	frames, _ := body["stackFrames"].([]any)
+	if len(frames) == 0 {
+		return 0, false
+	}
+
+	top, _ := frames[0].(map[string]any)
+	if top == nil {
+		return 0, false
+	}
+
+	return intAt(top, "id"), true
+}
+
+func extractEvaluateStringResult(payload []byte) string {
+	var msg map[string]any
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return ""
+	}
+
+	body, _ := msg["body"].(map[string]any)
+	if body == nil {
+		return ""
+	}
+
+	res, _ := body["result"].(string)
+	res = strings.TrimSpace(res)
+
+	if len(res) >= 2 && res[0] == '"' && res[len(res)-1] == '"' {
+		return res[1 : len(res)-1]
+	}
+
+	return res
+}
+
+func intAtValStrict(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	}
+
+	return 0
 }
 
 func (a *adapter) preprocessIDEFrame(payload []byte) []byte {

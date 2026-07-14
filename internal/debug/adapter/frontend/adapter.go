@@ -314,6 +314,68 @@ func (a *adapter) onPaused(ctx context.Context, ev browser.PausedEvent) {
 	if err := a.sendEvent("stopped", body); err != nil {
 		a.log("frontend: send stopped: %v", err)
 	}
+
+	if len(ev.CallFrames) > 0 && ev.CallFrames[0].CallFrameID != "" {
+		go a.emitWireTraceIfAny(ctx, ev.CallFrames[0].CallFrameID)
+	}
+}
+
+// emitWireTraceIfAny runs an evaluate-on-frame in the paused
+// JS context asking globalThis.__sovaCurrentWireTrace() for the
+// current wire-trace id and fires a custom DAP 'sova-wire-trace'
+// event when it returns a non-empty string. Best-effort: any
+// error means no trace surfaced, no event emitted. The mux
+// (Phase 5 M-C) consumes these events to correlate with the
+// backend's pause on the matching trace.
+func (a *adapter) emitWireTraceIfAny(ctx context.Context, callFrameID string) {
+	ro, err := a.browser.EvaluateOnCallFrame(ctx, callFrameID,
+		"(typeof globalThis!=='undefined' && globalThis.__sovaCurrentWireTrace) ? globalThis.__sovaCurrentWireTrace() : ''")
+	if err != nil || ro == nil {
+		return
+	}
+
+	trace := extractStringValue(ro)
+	if trace == "" {
+		return
+	}
+
+	if err := a.sendEvent("sova-wire-trace", map[string]any{
+		"side":     "frontend",
+		"trace":    trace,
+		"threadId": 1,
+	}); err != nil {
+		a.log("frontend: send sova-wire-trace: %v", err)
+	}
+}
+
+// extractStringValue pulls a JS string out of a CDP remote
+// object. Description carries the quoted form ("abc"); Value
+// (raw JSON) carries "abc". Either shape works, both give us
+// abc after stripping.
+func extractStringValue(ro *browser.CDPRemoteObject) string {
+	if ro == nil {
+		return ""
+	}
+
+	if len(ro.Value) > 0 {
+		s := string(ro.Value)
+		if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+			return s[1 : len(s)-1]
+		}
+
+		return s
+	}
+
+	if ro.Description != "" {
+		d := ro.Description
+		if len(d) >= 2 && d[0] == '"' && d[len(d)-1] == '"' {
+			return d[1 : len(d)-1]
+		}
+
+		return d
+	}
+
+	return ""
 }
 
 func (a *adapter) onResumed(ctx context.Context) {

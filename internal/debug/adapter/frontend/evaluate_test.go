@@ -119,9 +119,16 @@ func TestEvaluateRewritesIdentifierViaSidecar(t *testing.T) {
 		t.Fatal("fake never received evaluate call")
 	}
 
-	sent := fake.EvaluatedExprs[0]
-	if !strings.HasPrefix(sent, mangledC+".length") {
-		t.Errorf("expression sent to CDP = %q, want it to start with %s.length", sent, mangledC)
+	sawLength := false
+	for _, sent := range fake.EvaluatedExprs {
+		if strings.HasPrefix(sent, mangledC+".length") {
+			sawLength = true
+			break
+		}
+	}
+
+	if !sawLength {
+		t.Errorf("expected %s.length in CDP evaluate history; got %v", mangledC, fake.EvaluatedExprs)
 	}
 
 	client.request(t, "disconnect", nil)
