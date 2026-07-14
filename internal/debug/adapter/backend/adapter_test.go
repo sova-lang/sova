@@ -141,6 +141,21 @@ func (b *syncBuffer) Bytes() []byte {
 	return out
 }
 
+func (b *syncBuffer) consume(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if n <= 0 {
+		return
+	}
+
+	if n > b.buf.Len() {
+		n = b.buf.Len()
+	}
+
+	b.buf.Next(n)
+}
+
 func payload(t *testing.T, v any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(v)
