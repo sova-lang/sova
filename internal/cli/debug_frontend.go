@@ -31,18 +31,27 @@ Milestone A wires: initialize, launch, threads, disconnect.
 Later milestones layer breakpoints, stack frames, variables, and
 Sova-expression evaluate on top.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			b := browser.NewRod(browser.Options{
-				Headless:   !headed,
-				BinaryPath: browserBin,
-			})
-
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer cancel()
 
+			headlessDefault := !headed
+
 			err := frontend.Run(ctx, frontend.Options{
-				Reader:  os.Stdin,
-				Writer:  os.Stdout,
-				Browser: b,
+				Reader: os.Stdin,
+				Writer: os.Stdout,
+				NewBrowser: func(headlessFromArgs bool) browser.Browser {
+					headless := headlessDefault
+					if cmd.Flags().Changed("headed") {
+						headless = !headed
+					} else {
+						headless = headlessFromArgs
+					}
+
+					return browser.NewRod(browser.Options{
+						Headless:   headless,
+						BinaryPath: browserBin,
+					})
+				},
 				Logger: func(format string, args ...any) {
 					fmt.Fprintf(os.Stderr, "sova debug frontend: "+format+"\n", args...)
 				},

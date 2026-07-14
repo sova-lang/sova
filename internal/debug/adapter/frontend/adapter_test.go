@@ -185,10 +185,18 @@ type testClient struct {
 	events  []dap.Event
 	pending []dap.Response
 	mu      sync.Mutex
+
+	requestTimeout time.Duration
+	eventTimeout   time.Duration
 }
 
 func newTestClient(w io.Writer, adapter *syncBuffer) *testClient {
-	return &testClient{writer: w, adapter: adapter}
+	return &testClient{
+		writer:         w,
+		adapter:        adapter,
+		requestTimeout: 4 * time.Second,
+		eventTimeout:   2 * time.Second,
+	}
 }
 
 func (c *testClient) request(t *testing.T, cmd string, args any) dap.Response {
@@ -219,7 +227,7 @@ func (c *testClient) request(t *testing.T, cmd string, args any) dap.Response {
 		t.Fatalf("write request %q: %v", cmd, err)
 	}
 
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(c.requestTimeout)
 	for time.Now().Before(deadline) {
 		c.drain(t)
 
@@ -244,7 +252,7 @@ func (c *testClient) request(t *testing.T, cmd string, args any) dap.Response {
 func (c *testClient) awaitEvent(t *testing.T, name string) *dap.Event {
 	t.Helper()
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(c.eventTimeout)
 	for time.Now().Before(deadline) {
 		c.drain(t)
 

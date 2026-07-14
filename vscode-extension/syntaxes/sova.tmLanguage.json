@@ -1,0 +1,45 @@
+{
+    "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+    "name": "Sova",
+    "scopeName": "source.sova",
+    "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#keywords" },
+        { "include": "#numbers" },
+        { "include": "#annotations" }
+    ],
+    "repository": {
+        "comments": {
+            "patterns": [
+                { "name": "comment.line.double-slash.sova", "match": "//.*$" },
+                { "name": "comment.block.sova", "begin": "/\\*", "end": "\\*/" }
+            ]
+        },
+        "strings": {
+            "patterns": [
+                { "name": "string.quoted.double.sova", "begin": "\"", "end": "\"", "patterns": [{ "name": "constant.character.escape.sova", "match": "\\\\." }] },
+                { "name": "string.quoted.single.sova", "begin": "'", "end": "'", "patterns": [{ "name": "constant.character.escape.sova", "match": "\\\\." }] }
+            ]
+        },
+        "keywords": {
+            "patterns": [
+                { "name": "keyword.control.sova", "match": "\\b(if|else|for|while|return|break|continue|match|switch|case|default|try|catch|throw|in|of|async|await)\\b" },
+                { "name": "keyword.declaration.sova", "match": "\\b(package|import|let|const|var|func|type|struct|interface|enum|synth|extern|wire|on|frontend|backend|shared|test)\\b" },
+                { "name": "storage.modifier.sova", "match": "\\b(public|private|static|abstract|final|readonly|with)\\b" },
+                { "name": "constant.language.sova", "match": "\\b(true|false|none|some|null|undefined)\\b" },
+                { "name": "support.type.primitive.sova", "match": "\\b(int|uint|float|bool|string|bytes|any|void)\\b" }
+            ]
+        },
+        "numbers": {
+            "patterns": [
+                { "name": "constant.numeric.sova", "match": "\\b\\d+(\\.\\d+)?\\b" }
+            ]
+        },
+        "annotations": {
+            "patterns": [
+                { "name": "storage.type.annotation.sova", "match": "@[A-Za-z_][A-Za-z0-9_]*" }
+            ]
+        }
+    }
+}

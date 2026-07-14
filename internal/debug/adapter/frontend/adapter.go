@@ -31,16 +31,22 @@ import (
 
 // Options configures an adapter run. Reader / Writer are
 // typically wired to os.Stdin / os.Stdout so the IDE can spawn
-// the adapter as a stdio child; Browser is either a real rod
-// browser (production) or a fake (tests). Logger, if set,
-// receives adapter-side diagnostics — never bounce these back
-// through Writer, which is reserved for DAP frames.
+// the adapter as a stdio child. Exactly one of Browser or
+// NewBrowser must be set: Browser is the shortcut tests use to
+// inject a fake up front; NewBrowser is what production code
+// hands in so the adapter can construct the real browser at
+// launch time and honour the launch-args headless override.
+// Logger, if set, receives adapter-side diagnostics — never
+// bounce these back through Writer, which is reserved for DAP
+// frames.
 type Options struct {
 	Reader io.Reader
 
 	Writer io.Writer
 
 	Browser browser.Browser
+
+	NewBrowser func(headless bool) browser.Browser
 
 	Logger func(format string, args ...any)
 }
@@ -53,8 +59,8 @@ func Run(ctx context.Context, opts Options) error {
 		return errors.New("frontend: Reader and Writer are required")
 	}
 
-	if opts.Browser == nil {
-		return errors.New("frontend: Browser is required")
+	if opts.Browser == nil && opts.NewBrowser == nil {
+		return errors.New("frontend: either Browser or NewBrowser is required")
 	}
 
 	a := &adapter{
@@ -65,6 +71,7 @@ func Run(ctx context.Context, opts Options) error {
 		log:         opts.Logger,
 		bpBySource:  map[string][]string{},
 		varRefTable: map[int]varRefEntry{},
+		browser:     opts.Browser,
 	}
 	if a.log == nil {
 		a.log = func(string, ...any) {}
@@ -84,6 +91,8 @@ type adapter struct {
 	nextSeq int
 
 	log func(format string, args ...any)
+
+	browser browser.Browser
 
 	launched bool
 
@@ -179,11 +188,11 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 	case "continue":
 		return false, a.handleContinue(ctx, req)
 	case "next":
-		return false, a.handleStep(ctx, req, a.opts.Browser.StepOver)
+		return false, a.handleStep(ctx, req, func(c context.Context) error { return a.browser.StepOver(c) })
 	case "stepIn":
-		return false, a.handleStep(ctx, req, a.opts.Browser.StepInto)
+		return false, a.handleStep(ctx, req, func(c context.Context) error { return a.browser.StepInto(c) })
 	case "stepOut":
-		return false, a.handleStep(ctx, req, a.opts.Browser.StepOut)
+		return false, a.handleStep(ctx, req, func(c context.Context) error { return a.browser.StepOut(c) })
 	case "pause":
 		return false, a.handlePause(ctx, req)
 	case "evaluate":
@@ -230,19 +239,28 @@ func (a *adapter) handleLaunch(ctx context.Context, req *dap.Request) error {
 		return a.respondError(req, "sourceMapLoad", err.Error())
 	}
 
-	if err := a.opts.Browser.Launch(ctx); err != nil {
+	if a.browser == nil {
+		headless := true
+		if args.Headless != nil {
+			headless = *args.Headless
+		}
+
+		a.browser = a.opts.NewBrowser(headless)
+	}
+
+	if err := a.browser.Launch(ctx); err != nil {
 		return a.respondError(req, "browserLaunchFailed", err.Error())
 	}
 
-	if err := a.opts.Browser.Navigate(ctx, args.URL); err != nil {
-		_ = a.opts.Browser.Close(ctx)
+	if err := a.browser.Navigate(ctx, args.URL); err != nil {
+		_ = a.browser.Close(ctx)
 		return a.respondError(req, "browserNavigateFailed", err.Error())
 	}
 
-	a.opts.Browser.OnPaused(a.onPaused)
-	a.opts.Browser.OnResumed(a.onResumed)
+	a.browser.OnPaused(a.onPaused)
+	a.browser.OnResumed(a.onResumed)
 
-	if err := a.opts.Browser.EnableDebugger(ctx); err != nil {
+	if err := a.browser.EnableDebugger(ctx); err != nil {
 		a.log("frontend: Debugger.enable failed: %v", err)
 	}
 
@@ -378,7 +396,7 @@ func frameName(cdp string) string {
 
 func (a *adapter) handleContinue(ctx context.Context, req *dap.Request) error {
 	if a.launched {
-		if err := a.opts.Browser.Resume(ctx); err != nil {
+		if err := a.browser.Resume(ctx); err != nil {
 			return a.respondError(req, "resumeFailed", err.Error())
 		}
 	}
@@ -443,7 +461,7 @@ func (a *adapter) handleEvaluate(ctx context.Context, req *dap.Request) error {
 
 	js := a.rewriteSovaExprToJS(args.Expression, frame)
 
-	ro, err := a.opts.Browser.EvaluateOnCallFrame(ctx, frame.cdpCallFrameID, js)
+	ro, err := a.browser.EvaluateOnCallFrame(ctx, frame.cdpCallFrameID, js)
 	if err != nil {
 		return a.respondError(req, "evaluateFailed", err.Error())
 	}
@@ -565,7 +583,7 @@ func (a *adapter) handlePause(ctx context.Context, req *dap.Request) error {
 		return a.respondError(req, "notLaunched", "pause requested before launch")
 	}
 
-	if err := a.opts.Browser.Pause(ctx); err != nil {
+	if err := a.browser.Pause(ctx); err != nil {
 		return a.respondError(req, "pauseFailed", err.Error())
 	}
 
@@ -739,7 +757,7 @@ func (a *adapter) handleVariables(ctx context.Context, req *dap.Request) error {
 		return a.respondError(req, "unknownReference", fmt.Sprintf("no such variablesReference %d", args.VariablesReference))
 	}
 
-	props, err := a.opts.Browser.GetProperties(ctx, entry.objectID)
+	props, err := a.browser.GetProperties(ctx, entry.objectID)
 	if err != nil {
 		return a.respondError(req, "getPropertiesFailed", err.Error())
 	}
@@ -853,7 +871,7 @@ func (a *adapter) handleSetBreakpoints(ctx context.Context, req *dap.Request) er
 	a.bpMu.Lock()
 	if old := a.bpBySource[sourceKey]; len(old) > 0 {
 		for _, id := range old {
-			if err := a.opts.Browser.RemoveBreakpoint(ctx, id); err != nil {
+			if err := a.browser.RemoveBreakpoint(ctx, id); err != nil {
 				a.log("frontend: RemoveBreakpoint %s: %v", id, err)
 			}
 		}
@@ -885,7 +903,7 @@ func (a *adapter) handleSetBreakpoints(ctx context.Context, req *dap.Request) er
 			continue
 		}
 
-		handle, err := a.opts.Browser.SetBreakpointByURL(ctx, browser.BreakpointSpec{
+		handle, err := a.browser.SetBreakpointByURL(ctx, browser.BreakpointSpec{
 			URLRegex:     a.scriptURLRegex,
 			LineNumber:   gen.Line - 1,
 			ColumnNumber: gen.Column,
@@ -925,7 +943,7 @@ func (a *adapter) handleThreads(req *dap.Request) error {
 
 func (a *adapter) handleDisconnect(ctx context.Context, req *dap.Request) error {
 	if a.launched {
-		if err := a.opts.Browser.Close(ctx); err != nil {
+		if err := a.browser.Close(ctx); err != nil {
 			a.log("frontend: close browser: %v", err)
 		}
 

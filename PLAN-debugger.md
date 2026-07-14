@@ -179,7 +179,28 @@ Manual test: `dlv debug dist/output`, `b src/backend/auth.sova:75`, run — Delv
 
 Deliverable: **anyone can debug the Sova backend with Delve + VS Code Go extension today, no Sova debugger needed.** The CI reads this as "Phase 1 done ⇒ backend debugging works" independent of everything after.
 
-### Phase 2 — DAP frontend adapter (~2 weeks)
+### Phase 2 — DAP frontend adapter (~2 weeks) — DONE
+
+Delivered on the `debugger` branch across six milestones (A/B/C1/C2/D/E/F) plus a closing milestone (headless wiring + VS Code extension shell + live smoke). Usage:
+
+```bash
+sova dev                                        # in one terminal
+# in another (headless is default; --headed for a visible window)
+sova debug frontend                             # speaks DAP on stdio
+```
+
+Or from VS Code: install `vscode-extension/` (`npx vsce package && code --install-extension …`), press F5, pick "Debug Sova frontend". `launch.json` skeleton is contributed automatically; `url` is the only required field. `headless` in launch args now overrides the CLI default (`--headed` on the CLI still wins if explicitly passed).
+
+Wired DAP requests: `initialize`, `launch`, `configurationDone`, `setBreakpoints`, `threads`, `stackTrace`, `scopes`, `variables`, `evaluate`, `continue`, `next`, `stepIn`, `stepOut`, `pause`, `disconnect`. Package layout:
+
+- `internal/debug/dap` — Content-Length framing + hand-authored message types.
+- `internal/debug/browser` — Browser interface (`rod`-backed + `fake`).
+- `internal/debug/mapping` — target-agnostic `Mapper` interface + `JSMapper` (source-map + sidecar-backed). Phase 3 wires a `GoMapper` against the same interface.
+- `internal/debug/adapter/frontend` — the DAP <-> CDP bridge.
+- `internal/cli/debug_frontend.go` — the `sova debug frontend` subcommand.
+- `vscode-extension/` — VS Code extension shell (single JS file + language contribution + debugger contribution).
+
+
 
 **2.1 — Skeleton**
 
