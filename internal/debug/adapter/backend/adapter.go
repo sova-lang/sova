@@ -3,17 +3,23 @@
 // dlv dap subprocess. This is Phase 3 of PLAN-debugger.md.
 //
 // Milestone B landed the pure-proxy skeleton. Milestone C layers
-// Sova <-> Go translation on top:
+// the translations that actually add value on top of it — those
+// that dlv itself cannot do:
 //
-//   * IDE -> dlv: setBreakpoints has its source and lines
-//     rewritten so a Sova breakpoint lands at the right Go line
-//     inside output.go. evaluate has its expression's leading
-//     identifier demangled from Sova to Go via the sidecar.
+//   * IDE -> dlv: evaluate has its expression's leading
+//     identifier rewritten from Sova to the emitted Go name
+//     via mapping.GoMapper.FindMangled, so 'msg.length' becomes
+//     '<mangled>.length' before dlv sees it.
 //
-//   * dlv -> IDE: setBreakpoints, stackTrace, and variables
-//     responses have every Go position rewritten back to Sova
-//     via the GoMapper, and every mangled variable name shown
-//     as its Sova original.
+//   * dlv -> IDE: variables responses have each variable's
+//     mangled name shown as its Sova original + Sova type via
+//     mapping.GoMapper.ResolveSym; evaluateName gets populated
+//     with the Sova identifier so watch-add round-trips.
+//
+// setBreakpoints and stackTrace pass through untouched: the
+// Phase-1 //line pragmas already put .sova entries into DWARF,
+// so dlv sets breakpoints on Sova files natively and reports
+// stack frames in Sova source terms without help.
 //
 // Frames the adapter doesn't recognise pass through byte-
 // identical, so the surface stays a proxy — we intercept only
@@ -27,7 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -73,12 +78,11 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	a := &adapter{
-		opts:        opts,
-		log:         log,
-		ideReader:   bufio.NewReader(opts.Reader),
-		dlvReader:   bufio.NewReader(opts.Delve),
-		pendingBP:   map[int]bpContext{},
-		disconnect:  make(chan struct{}),
+		opts:       opts,
+		log:        log,
+		ideReader:  bufio.NewReader(opts.Reader),
+		dlvReader:  bufio.NewReader(opts.Delve),
+		disconnect: make(chan struct{}),
 	}
 
 	errCh := make(chan error, 2)
@@ -110,17 +114,8 @@ type adapter struct {
 	ideWriteMu sync.Mutex
 	dlvWriteMu sync.Mutex
 
-	pendingBPMu sync.Mutex
-	pendingBP   map[int]bpContext
-
 	discOnce   sync.Once
 	disconnect chan struct{}
-}
-
-type bpContext struct {
-	source     map[string]any
-	sovaLines  []int
-	sovaCols   []int
 }
 
 func (a *adapter) ideToDelve() error {
@@ -188,8 +183,6 @@ func (a *adapter) preprocessIDEFrame(payload []byte) []byte {
 	}
 
 	switch strAt(msg, "command") {
-	case "setBreakpoints":
-		return a.rewriteSetBreakpointsRequest(payload, msg)
 	case "evaluate":
 		return a.rewriteEvaluateRequest(payload, msg)
 	}
@@ -212,174 +205,11 @@ func (a *adapter) postprocessDelveFrame(payload []byte) []byte {
 	}
 
 	switch strAt(msg, "command") {
-	case "setBreakpoints":
-		return a.rewriteSetBreakpointsResponse(payload, msg)
-	case "stackTrace":
-		return a.rewriteStackTraceResponse(payload, msg)
 	case "variables":
 		return a.rewriteVariablesResponse(payload, msg)
 	}
 
 	return payload
-}
-
-func (a *adapter) rewriteSetBreakpointsRequest(orig []byte, msg map[string]any) []byte {
-	args, ok := msg["arguments"].(map[string]any)
-	if !ok {
-		return orig
-	}
-
-	source, _ := args["source"].(map[string]any)
-	if source == nil {
-		return orig
-	}
-
-	sovaPath, _ := source["path"].(string)
-	if sovaPath == "" {
-		sovaPath, _ = source["name"].(string)
-	}
-
-	bps, _ := args["breakpoints"].([]any)
-
-	sovaLines := make([]int, 0, len(bps))
-	sovaCols := make([]int, 0, len(bps))
-	for _, raw := range bps {
-		bp, ok := raw.(map[string]any)
-		if !ok {
-			sovaLines = append(sovaLines, 0)
-			sovaCols = append(sovaCols, 0)
-			continue
-		}
-
-		line := intAt(bp, "line")
-		col := intAt(bp, "column")
-
-		sovaLines = append(sovaLines, line)
-		sovaCols = append(sovaCols, col)
-
-		if line <= 0 {
-			continue
-		}
-
-		gen, ok := a.opts.Mapper.SovaToTarget(mapping.Position{File: sovaPath, Line: line, Column: max0(col - 1)})
-		if !ok {
-			continue
-		}
-
-		bp["line"] = gen.Line
-		if col > 0 {
-			bp["column"] = 1
-		}
-	}
-
-	source["path"] = a.opts.Mapper.GoFile()
-	source["name"] = a.opts.Mapper.TargetFileMarker()
-
-	delete(args, "lines")
-
-	seq := intAt(msg, "seq")
-	if seq > 0 {
-		a.pendingBPMu.Lock()
-		a.pendingBP[seq] = bpContext{
-			source:    origSource(sovaPath),
-			sovaLines: sovaLines,
-			sovaCols:  sovaCols,
-		}
-
-		a.pendingBPMu.Unlock()
-	}
-
-	return remarshal(orig, msg)
-}
-
-func origSource(path string) map[string]any {
-	return map[string]any{"path": path, "name": filepath.Base(path)}
-}
-
-func (a *adapter) rewriteSetBreakpointsResponse(orig []byte, msg map[string]any) []byte {
-	body, ok := msg["body"].(map[string]any)
-	if !ok {
-		return orig
-	}
-
-	bps, _ := body["breakpoints"].([]any)
-	reqSeq := intAt(msg, "request_seq")
-
-	a.pendingBPMu.Lock()
-	ctx, hadCtx := a.pendingBP[reqSeq]
-	delete(a.pendingBP, reqSeq)
-	a.pendingBPMu.Unlock()
-
-	for i, raw := range bps {
-		bp, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-
-		if hadCtx && i < len(ctx.sovaLines) && ctx.sovaLines[i] > 0 {
-			bp["line"] = ctx.sovaLines[i]
-			if ctx.sovaCols[i] > 0 {
-				bp["column"] = ctx.sovaCols[i]
-			}
-
-			bp["source"] = ctx.source
-			continue
-		}
-
-		if src, ok := bp["source"].(map[string]any); ok {
-			line := intAt(bp, "line")
-			if line > 0 {
-				if sova, ok := a.opts.Mapper.TargetToSova(mapping.Position{Line: line}); ok {
-					src["path"] = sova.File
-					src["name"] = filepath.Base(sova.File)
-					bp["line"] = sova.Line
-				}
-			}
-		}
-	}
-
-	return remarshal(orig, msg)
-}
-
-func (a *adapter) rewriteStackTraceResponse(orig []byte, msg map[string]any) []byte {
-	body, ok := msg["body"].(map[string]any)
-	if !ok {
-		return orig
-	}
-
-	frames, _ := body["stackFrames"].([]any)
-	for _, raw := range frames {
-		frame, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-
-		line := intAt(frame, "line")
-		if line <= 0 {
-			continue
-		}
-
-		sova, ok := a.opts.Mapper.TargetToSova(mapping.Position{Line: line})
-		if !ok {
-			continue
-		}
-
-		frame["line"] = sova.Line
-		if sova.Column > 0 {
-			frame["column"] = sova.Column + 1
-		}
-
-		src, _ := frame["source"].(map[string]any)
-		if src == nil {
-			src = map[string]any{}
-			frame["source"] = src
-		}
-
-		src["path"] = sova.File
-		src["name"] = filepath.Base(sova.File)
-	}
-
-	return remarshal(orig, msg)
 }
 
 func (a *adapter) rewriteVariablesResponse(orig []byte, msg map[string]any) []byte {
@@ -509,14 +339,6 @@ func intAt(m map[string]any, key string) int {
 	}
 
 	return 0
-}
-
-func max0(n int) int {
-	if n < 0 {
-		return 0
-	}
-
-	return n
 }
 
 // isDAPDisconnect returns true iff payload is a request with

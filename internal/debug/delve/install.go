@@ -15,7 +15,7 @@ import (
 // PinnedVersion is the dlv release the Sova backend adapter is
 // verified against. Bump in lockstep with any DAP-layer changes
 // that need a newer dlv; auto-install pulls this exact tag.
-const PinnedVersion = "v1.22.1"
+const PinnedVersion = "v1.27.0"
 
 // EnsureBinary returns a path to a dlv binary Sova can invoke.
 // Lookup order:

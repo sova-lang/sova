@@ -19,14 +19,12 @@ import (
 	"sova/internal/debug/sidecar"
 )
 
-func TestTranslationRewritesSetBreakpoints(t *testing.T) {
+func TestSetBreakpointsPassesThroughToDlv(t *testing.T) {
 	project := buildBackendFixture(t)
 
 	m := loadFixtureMapper(t, project)
 
-	sovaPath := filepath.Join(project, "src", "main.sova")
-
-	ide, dlv, adapterOut := setupHarness(t, m)
+	ide, dlv, _ := setupHarness(t, m)
 	defer ide.close()
 	defer dlv.close()
 
@@ -35,7 +33,7 @@ func TestTranslationRewritesSetBreakpoints(t *testing.T) {
 		"type":    "request",
 		"command": "setBreakpoints",
 		"arguments": map[string]any{
-			"source":      map[string]any{"path": sovaPath},
+			"source":      map[string]any{"path": "src/main.sova"},
 			"breakpoints": []any{map[string]any{"line": 4}},
 		},
 	})
@@ -51,126 +49,14 @@ func TestTranslationRewritesSetBreakpoints(t *testing.T) {
 
 	args := msg["arguments"].(map[string]any)
 	source := args["source"].(map[string]any)
-	if !strings.HasSuffix(source["path"].(string), "output.go") {
-		t.Errorf("forwarded source.path = %v; want ...output.go", source["path"])
-	}
 
-	if source["name"] != "output.go" {
-		t.Errorf("forwarded source.name = %v; want output.go", source["name"])
+	if !strings.HasSuffix(source["path"].(string), "main.sova") {
+		t.Errorf("forwarded source.path = %v; want .sova pass-through (dlv reads Sova via Phase-1 //line pragmas)", source["path"])
 	}
 
 	bps := args["breakpoints"].([]any)
-	forwardedLine := intAt(bps[0].(map[string]any), "line")
-	if forwardedLine <= 0 {
-		t.Errorf("forwarded bp line = %d; want > 0 (real Go line)", forwardedLine)
-	}
-
-	if _, exists := args["lines"]; exists {
-		t.Errorf("legacy 'lines' array should have been stripped: args=%+v", args)
-	}
-
-	resp := payload(t, map[string]any{
-		"seq":         100,
-		"type":        "response",
-		"request_seq": 1,
-		"success":     true,
-		"command":     "setBreakpoints",
-		"body": map[string]any{
-			"breakpoints": []any{map[string]any{
-				"id":       1,
-				"verified": true,
-				"source":   map[string]any{"path": m.GoFile()},
-				"line":     forwardedLine,
-			}},
-		},
-	})
-
-	writeFrame(t, dlv.toAdapter, resp)
-
-	got := readFrame(t, adapterOut)
-
-	var respMsg map[string]any
-	if err := json.Unmarshal(got, &respMsg); err != nil {
-		t.Fatalf("unmarshal response: %v", err)
-	}
-
-	body := respMsg["body"].(map[string]any)
-	bp := body["breakpoints"].([]any)[0].(map[string]any)
-
-	if got := intAt(bp, "line"); got != 4 {
-		t.Errorf("IDE response bp line = %d; want 4 (original Sova line)", got)
-	}
-
-	src := bp["source"].(map[string]any)
-	if got := src["path"].(string); got != sovaPath {
-		t.Errorf("IDE response bp source.path = %q; want %q", got, sovaPath)
-	}
-}
-
-func TestTranslationRewritesStackTraceResponse(t *testing.T) {
-	project := buildBackendFixture(t)
-
-	m := loadFixtureMapper(t, project)
-
-	ide, dlv, adapterOut := setupHarness(t, m)
-	defer ide.close()
-	defer dlv.close()
-
-	sovaPath := filepath.Join(project, "src", "main.sova")
-
-	req := payload(t, map[string]any{
-		"seq": 1, "type": "request", "command": "setBreakpoints",
-		"arguments": map[string]any{
-			"source":      map[string]any{"path": sovaPath},
-			"breakpoints": []any{map[string]any{"line": 4}},
-		},
-	})
-
-	writeFrame(t, ide.toAdapter, req)
-	fwd := readFrame(t, dlv.received)
-
-	var fwdMsg map[string]any
-	_ = json.Unmarshal(fwd, &fwdMsg)
-	goLine := intAt(fwdMsg["arguments"].(map[string]any)["breakpoints"].([]any)[0].(map[string]any), "line")
-
-	writeFrame(t, dlv.toAdapter, payload(t, map[string]any{
-		"seq": 100, "type": "response", "request_seq": 1, "success": true, "command": "setBreakpoints",
-		"body": map[string]any{"breakpoints": []any{map[string]any{"id": 1, "verified": true, "line": goLine}}},
-	}))
-
-	_ = readFrame(t, adapterOut)
-
-	stack := payload(t, map[string]any{
-		"seq": 101, "type": "response", "request_seq": 2, "success": true, "command": "stackTrace",
-		"body": map[string]any{
-			"stackFrames": []any{
-				map[string]any{
-					"id":     1,
-					"name":   "main.fn__i_s",
-					"source": map[string]any{"path": m.GoFile(), "name": "output.go"},
-					"line":   goLine,
-				},
-			},
-		},
-	})
-
-	writeFrame(t, dlv.toAdapter, stack)
-
-	got := readFrame(t, adapterOut)
-
-	var stackMsg map[string]any
-	if err := json.Unmarshal(got, &stackMsg); err != nil {
-		t.Fatalf("unmarshal stackTrace: %v", err)
-	}
-
-	frame := stackMsg["body"].(map[string]any)["stackFrames"].([]any)[0].(map[string]any)
-	if got := intAt(frame, "line"); got != 4 {
-		t.Errorf("stack frame line = %d; want 4", got)
-	}
-
-	frameSrc := frame["source"].(map[string]any)
-	if !strings.HasSuffix(frameSrc["path"].(string), "main.sova") {
-		t.Errorf("stack frame source.path = %q; want .../main.sova", frameSrc["path"])
+	if intAt(bps[0].(map[string]any), "line") != 4 {
+		t.Errorf("forwarded bp line = %v; want 4 pass-through", bps[0])
 	}
 }
 

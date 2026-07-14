@@ -79,6 +79,11 @@ func Spawn(ctx context.Context, opts Options) (*Client, error) {
 
 	cmd := exec.CommandContext(ctx, opts.Binary, args...)
 
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("delve: stdout pipe: %w", err)
+	}
+
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, fmt.Errorf("delve: stderr pipe: %w", err)
@@ -98,13 +103,14 @@ func Spawn(ctx context.Context, opts Options) (*Client, error) {
 		logSink = io.Discard
 	}
 
-	addr, err := readDAPBanner(stderrPipe, logSink, wait)
+	addr, err := readDAPBanner(stdoutPipe, logSink, wait)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
 		return nil, err
 	}
 
+	go func() { _, _ = io.Copy(logSink, stdoutPipe) }()
 	go func() { _, _ = io.Copy(logSink, stderrPipe) }()
 
 	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr)
