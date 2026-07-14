@@ -18,6 +18,48 @@ type Browser interface {
 	Navigate(ctx context.Context, url string) error
 
 	Close(ctx context.Context) error
+
+	EnableDebugger(ctx context.Context) error
+
+	SetBreakpointByURL(ctx context.Context, spec BreakpointSpec) (BreakpointHandle, error)
+
+	RemoveBreakpoint(ctx context.Context, id string) error
+}
+
+// BreakpointSpec captures everything CDP's Debugger.setBreakpointByUrl
+// needs to place a breakpoint. URLRegex matches the generated
+// script URL (source-map's file field, escaped) — cheaper than
+// listening to Debugger.scriptParsed and works even if the
+// script has not been loaded yet.
+type BreakpointSpec struct {
+	URLRegex string
+
+	LineNumber int
+
+	ColumnNumber int
+
+	Condition string
+}
+
+// BreakpointHandle is what SetBreakpointByURL returns — the CDP
+// id we later hand to RemoveBreakpoint, plus every actual
+// location Chrome resolved the pattern to. Locations is empty
+// when no matching script has parsed yet; the breakpoint is
+// still registered and fires as soon as one does.
+type BreakpointHandle struct {
+	ID string
+
+	Locations []BreakpointLocation
+}
+
+// BreakpointLocation is one script line/column at which a
+// breakpoint physically resides.
+type BreakpointLocation struct {
+	ScriptURL string
+
+	LineNumber int
+
+	ColumnNumber int
 }
 
 // Options configures a real browser launch. Zero values are

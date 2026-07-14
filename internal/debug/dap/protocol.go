@@ -130,3 +130,66 @@ type OutputEventBody struct {
 	Category string `json:"category,omitempty"`
 	Output   string `json:"output"`
 }
+
+// Source names a file the IDE thinks of as debuggable — most
+// often an absolute path on the developer's machine.
+type Source struct {
+	Name string `json:"name,omitempty"`
+
+	Path string `json:"path,omitempty"`
+
+	SourceReference int `json:"sourceReference,omitempty"`
+}
+
+// SourceBreakpoint is one desired breakpoint on the setBreakpoints
+// request. Column is 1-based when the client set columnsStartAt1
+// (Sova always assumes that — matches VS Code's default).
+type SourceBreakpoint struct {
+	Line int `json:"line"`
+
+	Column int `json:"column,omitempty"`
+
+	Condition string `json:"condition,omitempty"`
+
+	HitCondition string `json:"hitCondition,omitempty"`
+
+	LogMessage string `json:"logMessage,omitempty"`
+}
+
+// SetBreakpointsArguments is the argument shape for the
+// setBreakpoints request.
+type SetBreakpointsArguments struct {
+	Source Source `json:"source"`
+
+	Breakpoints []SourceBreakpoint `json:"breakpoints,omitempty"`
+
+	Lines []int `json:"lines,omitempty"`
+
+	SourceModified bool `json:"sourceModified,omitempty"`
+}
+
+// Breakpoint is what the adapter reports back — one entry per
+// requested breakpoint, verified true only when the mapping and
+// the CDP call both succeeded.
+type Breakpoint struct {
+	ID int `json:"id,omitempty"`
+
+	Verified bool `json:"verified"`
+
+	Message string `json:"message,omitempty"`
+
+	Source *Source `json:"source,omitempty"`
+
+	Line int `json:"line,omitempty"`
+
+	Column int `json:"column,omitempty"`
+
+	EndLine int `json:"endLine,omitempty"`
+
+	EndColumn int `json:"endColumn,omitempty"`
+}
+
+// SetBreakpointsResponseBody wraps the breakpoint list.
+type SetBreakpointsResponseBody struct {
+	Breakpoints []Breakpoint `json:"breakpoints"`
+}

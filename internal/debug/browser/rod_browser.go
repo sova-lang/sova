@@ -76,6 +76,81 @@ func (b *rodBrowser) Navigate(ctx context.Context, url string) error {
 	return page.WaitLoad()
 }
 
+func (b *rodBrowser) EnableDebugger(ctx context.Context) error {
+	b.mu.Lock()
+	page := b.page
+	if page == nil {
+		page = b.pageFallback()
+	}
+
+	b.mu.Unlock()
+
+	if page == nil {
+		return errors.New("browser: cannot enable debugger before Navigate")
+	}
+
+	_, err := proto.DebuggerEnable{}.Call(page)
+	return err
+}
+
+func (b *rodBrowser) SetBreakpointByURL(ctx context.Context, spec BreakpointSpec) (BreakpointHandle, error) {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return BreakpointHandle{}, errors.New("browser: not navigated")
+	}
+
+	col := spec.ColumnNumber
+	res, err := (&proto.DebuggerSetBreakpointByURL{
+		URLRegex:     spec.URLRegex,
+		LineNumber:   spec.LineNumber,
+		ColumnNumber: &col,
+		Condition:    spec.Condition,
+	}).Call(page)
+	if err != nil {
+		return BreakpointHandle{}, err
+	}
+
+	locs := make([]BreakpointLocation, 0, len(res.Locations))
+	for _, l := range res.Locations {
+		bl := BreakpointLocation{LineNumber: l.LineNumber}
+		if l.ColumnNumber != nil {
+			bl.ColumnNumber = *l.ColumnNumber
+		}
+
+		locs = append(locs, bl)
+	}
+
+	return BreakpointHandle{ID: string(res.BreakpointID), Locations: locs}, nil
+}
+
+func (b *rodBrowser) RemoveBreakpoint(ctx context.Context, id string) error {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return errors.New("browser: not navigated")
+	}
+
+	return (&proto.DebuggerRemoveBreakpoint{BreakpointID: proto.DebuggerBreakpointID(id)}).Call(page)
+}
+
+func (b *rodBrowser) pageFallback() *rod.Page {
+	if b.browser == nil {
+		return nil
+	}
+
+	pages, err := b.browser.Pages()
+	if err != nil || len(pages) == 0 {
+		return nil
+	}
+
+	return pages[0]
+}
+
 func (b *rodBrowser) Close(ctx context.Context) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

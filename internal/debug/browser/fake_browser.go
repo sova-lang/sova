@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -20,11 +21,17 @@ type Fake struct {
 	mu     sync.Mutex
 	Events []string
 
-	LaunchErr   error
-	NavigateErr error
-	CloseErr    error
+	LaunchErr             error
+	NavigateErr           error
+	CloseErr              error
+	EnableDebuggerErr     error
+	SetBreakpointErr      error
+	RemoveBreakpointErr   error
 
-	launched bool
+	Breakpoints []BreakpointSpec
+
+	launched  bool
+	nextBPID  int
 }
 
 // Launch records the call and returns LaunchErr. Double-launch
@@ -53,6 +60,48 @@ func (f *Fake) Navigate(ctx context.Context, url string) error {
 
 	f.Events = append(f.Events, "navigate:"+url)
 	return f.NavigateErr
+}
+
+// EnableDebugger records the call and returns EnableDebuggerErr.
+func (f *Fake) EnableDebugger(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, "enableDebugger")
+	return f.EnableDebuggerErr
+}
+
+// SetBreakpointByURL records the spec, invents a synthetic ID,
+// and echoes the requested position back as the sole location so
+// verified-breakpoint assertions can see something.
+func (f *Fake) SetBreakpointByURL(ctx context.Context, spec BreakpointSpec) (BreakpointHandle, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, fmt.Sprintf("setBP:%s:%d:%d", spec.URLRegex, spec.LineNumber, spec.ColumnNumber))
+	f.Breakpoints = append(f.Breakpoints, spec)
+	if f.SetBreakpointErr != nil {
+		return BreakpointHandle{}, f.SetBreakpointErr
+	}
+
+	f.nextBPID++
+
+	return BreakpointHandle{
+		ID: fmt.Sprintf("bp-%d", f.nextBPID),
+		Locations: []BreakpointLocation{{
+			LineNumber:   spec.LineNumber,
+			ColumnNumber: spec.ColumnNumber,
+		}},
+	}, nil
+}
+
+// RemoveBreakpoint records the id and returns RemoveBreakpointErr.
+func (f *Fake) RemoveBreakpoint(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, "removeBP:"+id)
+	return f.RemoveBreakpointErr
 }
 
 // Close records the call and returns CloseErr.

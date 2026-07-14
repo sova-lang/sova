@@ -17,10 +17,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 
 	"sova/internal/debug/browser"
 	"sova/internal/debug/dap"
+	"sova/internal/debug/sourcemap"
 )
 
 // Options configures an adapter run. Reader / Writer are
@@ -52,11 +56,12 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	a := &adapter{
-		opts:    opts,
-		reader:  bufio.NewReader(opts.Reader),
-		out:     opts.Writer,
-		nextSeq: 1,
-		log:     opts.Logger,
+		opts:       opts,
+		reader:     bufio.NewReader(opts.Reader),
+		out:        opts.Writer,
+		nextSeq:    1,
+		log:        opts.Logger,
+		bpBySource: map[string][]string{},
 	}
 	if a.log == nil {
 		a.log = func(string, ...any) {}
@@ -78,6 +83,13 @@ type adapter struct {
 	log func(format string, args ...any)
 
 	launched bool
+
+	sm             *sourcemap.SourceMap
+	smIndex        *sourcemap.Index
+	scriptURLRegex string
+
+	bpMu       sync.Mutex
+	bpBySource map[string][]string
 }
 
 func (a *adapter) loop(ctx context.Context) error {
@@ -131,6 +143,8 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 		return false, a.handleLaunch(ctx, req)
 	case "configurationDone":
 		return false, a.respondOK(req, nil)
+	case "setBreakpoints":
+		return false, a.handleSetBreakpoints(ctx, req)
 	case "threads":
 		return false, a.handleThreads(req)
 	case "disconnect":
@@ -169,6 +183,10 @@ func (a *adapter) handleLaunch(ctx context.Context, req *dap.Request) error {
 		return a.respondError(req, "alreadyLaunched", "session already launched")
 	}
 
+	if err := a.loadSourceMap(args); err != nil {
+		return a.respondError(req, "sourceMapLoad", err.Error())
+	}
+
 	if err := a.opts.Browser.Launch(ctx); err != nil {
 		return a.respondError(req, "browserLaunchFailed", err.Error())
 	}
@@ -178,8 +196,178 @@ func (a *adapter) handleLaunch(ctx context.Context, req *dap.Request) error {
 		return a.respondError(req, "browserNavigateFailed", err.Error())
 	}
 
+	if err := a.opts.Browser.EnableDebugger(ctx); err != nil {
+		a.log("frontend: Debugger.enable failed: %v", err)
+	}
+
 	a.launched = true
 	return a.respondOK(req, nil)
+}
+
+func (a *adapter) loadSourceMap(args dap.LaunchArguments) error {
+	path := args.SourceMap
+	if path == "" && args.ProjectRoot != "" {
+		path = filepath.Join(args.ProjectRoot, ".output", "output.js.map")
+	}
+
+	if path == "" {
+		return nil
+	}
+
+	sm, err := sourcemap.ParseFile(path)
+	if err != nil {
+		return fmt.Errorf("load %s: %w", path, err)
+	}
+
+	a.sm = sm
+	a.smIndex = sourcemap.NewIndex(sm)
+
+	fileMarker := sm.File
+	if fileMarker == "" {
+		fileMarker = filepath.Base(strings.TrimSuffix(path, ".map"))
+	}
+
+	a.scriptURLRegex = ".*" + regexp.QuoteMeta(fileMarker) + `(\?.*)?$`
+	a.log("frontend: source map loaded (%s, %d sources)", path, len(sm.Sources))
+	return nil
+}
+
+func (a *adapter) handleSetBreakpoints(ctx context.Context, req *dap.Request) error {
+	var args dap.SetBreakpointsArguments
+	if len(req.Arguments) > 0 {
+		if err := json.Unmarshal(req.Arguments, &args); err != nil {
+			return a.respondError(req, "invalidArgs", err.Error())
+		}
+	}
+
+	if a.smIndex == nil {
+		out := make([]dap.Breakpoint, len(args.Breakpoints))
+		for i, bp := range args.Breakpoints {
+			out[i] = dap.Breakpoint{Verified: false, Line: bp.Line, Message: "no source map loaded"}
+		}
+
+		return a.respondOK(req, dap.SetBreakpointsResponseBody{Breakpoints: out})
+	}
+
+	if !a.launched {
+		out := make([]dap.Breakpoint, len(args.Breakpoints))
+		for i, bp := range args.Breakpoints {
+			out[i] = dap.Breakpoint{Verified: false, Line: bp.Line, Message: "session not launched"}
+		}
+
+		return a.respondOK(req, dap.SetBreakpointsResponseBody{Breakpoints: out})
+	}
+
+	sourceKey := args.Source.Path
+	if sourceKey == "" {
+		sourceKey = args.Source.Name
+	}
+
+	a.bpMu.Lock()
+	if old := a.bpBySource[sourceKey]; len(old) > 0 {
+		for _, id := range old {
+			if err := a.opts.Browser.RemoveBreakpoint(ctx, id); err != nil {
+				a.log("frontend: RemoveBreakpoint %s: %v", id, err)
+			}
+		}
+
+		delete(a.bpBySource, sourceKey)
+	}
+
+	a.bpMu.Unlock()
+
+	resolved := a.resolveSource(sourceKey)
+
+	body := dap.SetBreakpointsResponseBody{Breakpoints: make([]dap.Breakpoint, 0, len(args.Breakpoints))}
+	ids := make([]string, 0, len(args.Breakpoints))
+	for _, bp := range args.Breakpoints {
+		if resolved == "" {
+			body.Breakpoints = append(body.Breakpoints, dap.Breakpoint{
+				Verified: false, Line: bp.Line,
+				Message: fmt.Sprintf("source %q not in source map", sourceKey),
+			})
+
+			continue
+		}
+
+		col := bp.Column - 1
+		if col < 0 {
+			col = 0
+		}
+
+		gen, ok := a.smIndex.GeneratedPositionFor(sourcemap.Position{
+			File:   resolved,
+			Line:   bp.Line,
+			Column: col,
+		})
+		if !ok {
+			body.Breakpoints = append(body.Breakpoints, dap.Breakpoint{
+				Verified: false, Line: bp.Line,
+				Message: "no mapping for this position",
+			})
+
+			continue
+		}
+
+		handle, err := a.opts.Browser.SetBreakpointByURL(ctx, browser.BreakpointSpec{
+			URLRegex:     a.scriptURLRegex,
+			LineNumber:   gen.Line - 1,
+			ColumnNumber: gen.Column,
+			Condition:    bp.Condition,
+		})
+		if err != nil {
+			body.Breakpoints = append(body.Breakpoints, dap.Breakpoint{
+				Verified: false, Line: bp.Line, Message: err.Error(),
+			})
+
+			continue
+		}
+
+		ids = append(ids, handle.ID)
+
+		body.Breakpoints = append(body.Breakpoints, dap.Breakpoint{
+			Verified: true,
+			Line:     bp.Line,
+			Column:   bp.Column,
+		})
+	}
+
+	if len(ids) > 0 {
+		a.bpMu.Lock()
+		a.bpBySource[sourceKey] = ids
+		a.bpMu.Unlock()
+	}
+
+	return a.respondOK(req, body)
+}
+
+func (a *adapter) resolveSource(path string) string {
+	if a.sm == nil || path == "" {
+		return ""
+	}
+
+	for _, s := range a.sm.Sources {
+		if s == path {
+			return s
+		}
+	}
+
+	clean := filepath.Clean(path)
+	for _, s := range a.sm.Sources {
+		sc := filepath.Clean(s)
+		if strings.HasSuffix(clean, sc) || strings.HasSuffix(sc, clean) {
+			return s
+		}
+	}
+
+	base := filepath.Base(path)
+	for _, s := range a.sm.Sources {
+		if filepath.Base(s) == base {
+			return s
+		}
+	}
+
+	return ""
 }
 
 func (a *adapter) handleThreads(req *dap.Request) error {
