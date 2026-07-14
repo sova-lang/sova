@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/hmac"
 	cryptorand "crypto/rand"
 	"crypto/sha1"
@@ -14,8 +15,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"sova/internal/debug/delve"
 	"sova/internal/passes"
 	"sova/internal/services/compiler"
+	"sova/internal/services/pkgmgr"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +38,7 @@ func newTestCmd() *cobra.Command {
 	var browser bool
 	var headed bool
 	var withBackend bool
+	var debug bool
 	cmd := &cobra.Command{
 		Use:   "test [file|dir]",
 		Short: "Run Sova tests defined in .test.sova files",
@@ -45,7 +49,11 @@ func newTestCmd() *cobra.Command {
 				return err
 			}
 
-			return runTestPipeline(cfg, side, parallel, filter, jsonOut, tag, only, noColor, browser, headed, withBackend)
+			if debug {
+				cfg.WithDebugInfo = true
+			}
+
+			return runTestPipeline(cfg, side, parallel, filter, jsonOut, tag, only, noColor, browser, headed, withBackend, debug)
 		},
 	}
 
@@ -59,10 +67,11 @@ func newTestCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&browser, "browser", false, "run JS-side tests in a real headless Chromium via go-rod instead of goja (implies --side js); the test bundle is served from an in-process httptest.Server")
 	cmd.Flags().BoolVar(&headed, "headed", false, "with --browser, launch Chromium with a visible window for debugging (default is headless)")
 	cmd.Flags().BoolVar(&withBackend, "with-backend", false, "with --browser, also compile the project in regular (non-test) mode and spawn the resulting backend binary on a random port; the test bundle's WS client is rerouted to the spawned backend so real wire roundtrips work end-to-end")
+	cmd.Flags().BoolVar(&debug, "debug", false, "run Go-side tests under Delve so you can set Sova breakpoints and step through failures interactively (implies --with-debug-info; auto-installs dlv on first use); with --browser, opens Chromium headed so the frontend debugger can attach")
 	return cmd
 }
 
-func runTestPipeline(cfg BuildConfig, side string, jsParallel bool, filter string, jsonOut bool, tag string, only string, noColor bool, browser bool, headed bool, withBackend bool) error {
+func runTestPipeline(cfg BuildConfig, side string, jsParallel bool, filter string, jsonOut bool, tag string, only string, noColor bool, browser bool, headed bool, withBackend bool, debug bool) error {
 	_ = noColor
 	if withBackend {
 		browser = true
@@ -70,6 +79,10 @@ func runTestPipeline(cfg BuildConfig, side string, jsParallel bool, filter strin
 
 	if browser && strings.ToLower(side) == "go" {
 		side = "js"
+	}
+
+	if debug && browser {
+		headed = true
 	}
 
 	root, files, err := collectSources(cfg)
@@ -181,6 +194,10 @@ func runTestPipeline(cfg BuildConfig, side string, jsParallel bool, filter strin
 
 	switch strings.ToLower(side) {
 	case "go", "":
+		if debug {
+			return executeTestBinaryUnderDlv(cfg, filter, jsonOut, allowedNames)
+		}
+
 		return executeTestBinary(cfg, filter, jsonOut, allowedNames)
 	case "js":
 		if browser {
@@ -212,7 +229,13 @@ func runTestPipeline(cfg BuildConfig, side string, jsParallel bool, filter strin
 			fmt.Println()
 		}
 
-		goErr := executeTestBinary(cfg, filter, jsonOut, allowedNames)
+		var goErr error
+		if debug {
+			goErr = executeTestBinaryUnderDlv(cfg, filter, jsonOut, allowedNames)
+		} else {
+			goErr = executeTestBinary(cfg, filter, jsonOut, allowedNames)
+		}
+
 		if jsErr != nil {
 			return jsErr
 		}
@@ -786,6 +809,79 @@ func stripSourceMappingComment(src string) string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+// executeTestBinaryUnderDlv is the --debug variant of
+// executeTestBinary. It builds the sovatest driver with
+// optimisations disabled so the //line pragmas Phase 1 planted
+// survive intact, then invokes it under `dlv exec` with stdio
+// forwarded. The user drops into the Delve REPL and sets
+// breakpoints in .sova sources directly (dlv resolves them via
+// DWARF entries the pragmas produced — see PLAN-debugger.md
+// Phase 1). SOVA_TEST_* env carries filter/allowed/json config
+// through to the test driver exactly like the plain path.
+func executeTestBinaryUnderDlv(cfg BuildConfig, filter string, jsonOut bool, allowedNames map[string]bool) error {
+	outDir := cfg.OutputDir
+	if outDir == "" {
+		outDir = ".output"
+	}
+
+	buildCmd := exec.Command("go", "build", "-gcflags=all=-N -l", "-o", "sovatest", ".")
+	buildCmd.Dir = outDir
+	buildCmd.Env = append(os.Environ(), "GOWORK=off")
+	buildCmd.Stdout = os.Stdout
+	buildCmd.Stderr = os.Stderr
+	if err := buildCmd.Run(); err != nil {
+		return fmt.Errorf("go build (test driver, --debug): %w", err)
+	}
+
+	sovaHome, err := pkgmgr.SovaHome()
+	if err != nil {
+		return err
+	}
+
+	dlvBin, err := delve.EnsureBinary(context.Background(), sovaHome, "", true, os.Stderr)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "sova test --debug: dropping into Delve on the test driver")
+	fmt.Fprintln(os.Stderr, "  set breakpoints with:  (dlv) b src/foo.sova:LINE")
+	fmt.Fprintln(os.Stderr, "  then continue:         (dlv) c")
+	fmt.Fprintln(os.Stderr, "  quit:                  (dlv) q")
+	fmt.Fprintln(os.Stderr)
+
+	dlvCmd := exec.Command(dlvBin, "exec", "./sovatest", "--check-go-version=false")
+	dlvCmd.Dir = outDir
+	dlvCmd.Stdin = os.Stdin
+	dlvCmd.Stdout = os.Stdout
+	dlvCmd.Stderr = os.Stderr
+
+	env := os.Environ()
+	if filter != "" {
+		env = append(env, "SOVA_TEST_FILTER="+filter)
+	}
+
+	if jsonOut {
+		env = append(env, "SOVA_TEST_JSON=1")
+	}
+
+	if allowedNames != nil {
+		names := make([]string, 0, len(allowedNames))
+		for k := range allowedNames {
+			names = append(names, k)
+		}
+
+		env = append(env, "SOVA_TEST_ALLOWED="+strings.Join(names, "\n"))
+	}
+
+	dlvCmd.Env = env
+	if err := dlvCmd.Run(); err != nil {
+		return fmt.Errorf("dlv exec failed: %w", err)
+	}
+
+	return nil
 }
 
 func executeTestBinary(cfg BuildConfig, filter string, jsonOut bool, allowedNames map[string]bool) error {
