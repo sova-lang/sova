@@ -460,7 +460,27 @@ DAP has a concept of "variable presentation hints" that IDEs use for custom view
 
 Deliverable: **reactivity is first-class in the debugger, not something you have to reason about from JS internals.**
 
-### Phase 7 — REPL, testing, polish (~2 weeks)
+### Phase 7 — REPL, testing, polish (~2 weeks) — DONE (MVP)
+
+Delivered on the `debugger` branch across three milestones (M-A `sova debug repl`, M-B hover/conditional-BP capabilities + silent hover eval, M-C docs). The deferred items — `sova test --debug`, inline value hints, testsuite/debugger-demo — are called out below with pointers.
+
+**M-A `sova debug repl`.** Interactive stdin loop that opens Chromium, waits for pauses, evaluates Sova expressions at the top paused frame (or globally when not paused). Same identifier demangling the DAP evaluate path uses (`mapping.JSMapper.FindMangled`). Commands: `.help`, `.pause`, `.continue`, `.frame`, `.quit`. Ships as `internal/cli/debug_repl.go`; unit tests cover the rewrite + render + state-transition primitives.
+
+**M-B DAP capabilities polish.** `initialize` response now advertises `SupportsEvaluateForHovers`, `SupportsConditionalBreakpoints`, `SupportsClipboardContext` — the IDE features backed by the adapter's existing surface. Evaluate handler treats `context='hover'` as silent-on-failure so hover-eval doesn't spam the debug console.
+
+**M-C Docs.** New [`docs/debugging.md`](docs/debugging.md) covers the whole surface — quick start, VS Code integration, thread namespacing, wire correlation, reactive-field observation, composable-tree, REPL, diagnostic tooling, package layout, and the still-open items (see below).
+
+### Deferred / open
+
+Kept out of Phase 7 to keep the milestone honest — meaningful in their own right, best done as focused follow-ups:
+
+- **`sova test --debug`** — auto-pause the test runner at failures with the adapter attached. Wants tighter integration with `internal/passes` test discovery; not blocking any Phase 0–6 feature.
+- **Composable-tree Strix hook.** The debugger surface (`sovaComposableTree` DAP request) is shipped; Strix has to expose `globalThis.__strixDebugTree()` for the tree to populate.
+- **Break-on-reactive-mutation UI.** The `sova-reactive-change` event stream is live (Phase 6 M-A); wiring it into the VS Code extension as a checkbox in the reactive-field list is UI work.
+- **`testsuite/debugger-demo/`** — an example project that exercises Phases 0–6 as a single-command smoke. Would double as a screencast harness.
+- **Step into wire call** (Phase 5.4) — kept out of the Phase 5 MVP as fragile (async-stack semantics across the boundary). Still open.
+
+
 
 - `sova debug repl` — attach to a running debug session, evaluate Sova expressions interactively. Uses the same expression evaluator from 2.4 but as a stdin loop, not DAP.
 - `sova test --debug` — run the testsuite pausing at failures.
@@ -492,16 +512,16 @@ Deliverable: **reactivity is first-class in the debugger, not something you have
 
 Each is independently valuable — even without the ones after.
 
-| Checkpoint | What works | Value if released alone |
-|---|---|---|
-| 0.4 done | Debug info emitted, sidecar exists, source map covers `names` | Someone else could write a debugger against this |
-| 1.3 done | Backend debuggable with Delve + Go extension | Backend debugging works today, no Sova debugger required |
-| 2.5 done | Frontend debuggable via `sova debug frontend` in VS Code | Frontend developers can breakpoint-and-step in Sova sources |
-| 3.5 done | Backend debuggable via `sova debug backend` too | Symmetry; DAP UX on both sides |
-| 4 done | `sova debug` — unified | The advertised experience |
-| 5 done | Wire correlation | Sova USP |
-| 6 done | Reactive + composable | Beyond stdlib debugger UX |
-| 7 done | REPL, test, docs, examples | Ship-ready |
+| Checkpoint | Status | What works | Value if released alone |
+|---|---|---|---|
+| 0.4 | ✅ done | Debug info emitted, sidecar exists, source map covers `names` | Someone else could write a debugger against this |
+| 1.3 | ✅ done | Backend debuggable with Delve + Go extension | Backend debugging works today, no Sova debugger required |
+| 2.5 | ✅ done | Frontend debuggable via `sova debug frontend` in VS Code | Frontend developers can breakpoint-and-step in Sova sources |
+| 3.5 | ✅ done | Backend debuggable via `sova debug backend` too | Symmetry; DAP UX on both sides |
+| 4 | ✅ done | `sova debug` — unified | The advertised experience |
+| 5 | ✅ done | Wire correlation | Sova USP |
+| 6 | ✅ done | Reactive + composable | Beyond stdlib debugger UX |
+| 7 | ✅ done (MVP) | REPL, hover eval, docs; `sova test --debug` + example project deferred | Ship-ready |
 
 ## Suggested branch layout
 

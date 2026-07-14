@@ -75,6 +75,10 @@ go build -o sova .
 
 The compiler discovers the stdlib via `<binary-dir>/std`, `<binary-dir>/../std`, the current working directory's `std/`, or `$SOVA_HOME/std` - in that order.
 
+## Debugging
+
+Sova ships a full DAP-speaking debug adapter as part of the compiler binary. `sova debug` is the one-command entry point that covers both browser and Go sides in a single IDE session. See [`docs/debugging.md`](docs/debugging.md) for the quick start, VS Code setup, and the full feature list.
+
 ## License
 
 See [LICENSE](LICENSE).
