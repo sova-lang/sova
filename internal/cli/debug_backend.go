@@ -12,6 +12,7 @@ import (
 	"sova/internal/debug/delve"
 	"sova/internal/debug/mapping"
 	"sova/internal/debug/sidecar"
+	"sova/internal/services/pkgmgr"
 
 	"github.com/spf13/cobra"
 )
@@ -21,6 +22,7 @@ func newDebugBackendCmd() *cobra.Command {
 		dlvBinary   string
 		projectRoot string
 		outputDir   string
+		autoInstall bool
 	)
 
 	cmd := &cobra.Command{
@@ -42,8 +44,18 @@ Requires dlv on $PATH. Auto-install lands in a later milestone.`,
 				fmt.Fprintf(os.Stderr, "sova debug backend: %v — running as pure proxy without translation\n", err)
 			}
 
+			sovaHome, err := pkgmgr.SovaHome()
+			if err != nil {
+				return err
+			}
+
+			resolvedDlv, err := delve.EnsureBinary(ctx, sovaHome, dlvBinary, autoInstall, os.Stderr)
+			if err != nil {
+				return err
+			}
+
 			client, err := delve.Spawn(ctx, delve.Options{
-				Binary: dlvBinary,
+				Binary: resolvedDlv,
 				Log:    os.Stderr,
 			})
 			if err != nil {
@@ -64,9 +76,10 @@ Requires dlv on $PATH. Auto-install lands in a later milestone.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&dlvBinary, "dlv", "", "path to dlv binary (default: auto-discovered on PATH)")
+	cmd.Flags().StringVar(&dlvBinary, "dlv", "", "path to dlv binary (default: auto-discovered on PATH or $SOVA_HOME/tools)")
 	cmd.Flags().StringVar(&projectRoot, "project", "", "Sova project root (default: current working directory)")
 	cmd.Flags().StringVar(&outputDir, "output-dir", ".output", "output directory containing output.go + output.go.sova-debug.json, relative to --project")
+	cmd.Flags().BoolVar(&autoInstall, "auto-install-dlv", false, "auto-install a pinned Delve into $SOVA_HOME/tools when no dlv is available")
 	return cmd
 }
 
