@@ -24,6 +24,10 @@ type rodBrowser struct {
 	l       *launcher.Launcher
 	browser *rod.Browser
 	page    *rod.Page
+
+	pausedFn  PausedHandler
+	resumedFn ResumedHandler
+	unsub     func()
 }
 
 func (b *rodBrowser) Launch(ctx context.Context) error {
@@ -76,6 +80,32 @@ func (b *rodBrowser) Navigate(ctx context.Context, url string) error {
 	return page.WaitLoad()
 }
 
+func (b *rodBrowser) OnPaused(fn PausedHandler) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.pausedFn = fn
+}
+
+func (b *rodBrowser) OnResumed(fn ResumedHandler) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.resumedFn = fn
+}
+
+func (b *rodBrowser) Resume(ctx context.Context) error {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return errors.New("browser: not navigated")
+	}
+
+	return proto.DebuggerResume{}.Call(page)
+}
+
 func (b *rodBrowser) EnableDebugger(ctx context.Context) error {
 	b.mu.Lock()
 	page := b.page
@@ -89,8 +119,117 @@ func (b *rodBrowser) EnableDebugger(ctx context.Context) error {
 		return errors.New("browser: cannot enable debugger before Navigate")
 	}
 
-	_, err := proto.DebuggerEnable{}.Call(page)
-	return err
+	_, err := (&proto.DebuggerEnable{}).Call(page)
+	if err != nil {
+		return err
+	}
+
+	b.subscribeEvents(page)
+	return nil
+}
+
+func (b *rodBrowser) subscribeEvents(page *rod.Page) {
+	b.mu.Lock()
+	if b.unsub != nil {
+		b.unsub()
+		b.unsub = nil
+	}
+
+	b.mu.Unlock()
+
+	pausedCh := make(chan *proto.DebuggerPaused)
+	resumedCh := make(chan *proto.DebuggerResumed)
+
+	pausedWait := page.EachEvent(func(e *proto.DebuggerPaused) {
+		select {
+		case pausedCh <- e:
+		default:
+		}
+	})
+
+	resumedWait := page.EachEvent(func(e *proto.DebuggerResumed) {
+		select {
+		case resumedCh <- e:
+		default:
+		}
+	})
+
+	go pausedWait()
+	go resumedWait()
+
+	go func() {
+		for ev := range pausedCh {
+			b.mu.Lock()
+			fn := b.pausedFn
+			b.mu.Unlock()
+
+			if fn == nil {
+				continue
+			}
+
+			frames := make([]CDPFrame, 0, len(ev.CallFrames))
+			for _, f := range ev.CallFrames {
+				url := ""
+				if f.URL != "" {
+					url = f.URL
+				}
+
+				col := 0
+				if f.Location != nil {
+					col = 0
+					if f.Location.ColumnNumber != nil {
+						col = *f.Location.ColumnNumber
+					}
+				}
+
+				line := 0
+				if f.Location != nil {
+					line = f.Location.LineNumber
+				}
+
+				name := f.FunctionName
+
+				frames = append(frames, CDPFrame{
+					CallFrameID:  string(f.CallFrameID),
+					FunctionName: name,
+					URL:          url,
+					LineNumber:   line,
+					ColumnNumber: col,
+				})
+			}
+
+			hit := make([]string, 0, len(ev.HitBreakpoints))
+			for _, id := range ev.HitBreakpoints {
+				hit = append(hit, id)
+			}
+
+			fn(context.Background(), PausedEvent{
+				Reason:           string(ev.Reason),
+				HitBreakpointIDs: hit,
+				CallFrames:       frames,
+			})
+		}
+	}()
+
+	go func() {
+		for range resumedCh {
+			b.mu.Lock()
+			fn := b.resumedFn
+			b.mu.Unlock()
+
+			if fn != nil {
+				fn(context.Background())
+			}
+		}
+	}()
+
+	b.mu.Lock()
+	b.unsub = func() {
+		close(pausedCh)
+		close(resumedCh)
+	}
+
+	b.mu.Unlock()
 }
 
 func (b *rodBrowser) SetBreakpointByURL(ctx context.Context, spec BreakpointSpec) (BreakpointHandle, error) {

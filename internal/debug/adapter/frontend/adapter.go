@@ -90,6 +90,19 @@ type adapter struct {
 
 	bpMu       sync.Mutex
 	bpBySource map[string][]string
+
+	pausedMu    sync.Mutex
+	pausedFrames []frameEntry
+	nextFrameID  int
+}
+
+type frameEntry struct {
+	id             int
+	functionName   string
+	file           string
+	line           int
+	column         int
+	cdpCallFrameID string
 }
 
 func (a *adapter) loop(ctx context.Context) error {
@@ -145,6 +158,10 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 		return false, a.respondOK(req, nil)
 	case "setBreakpoints":
 		return false, a.handleSetBreakpoints(ctx, req)
+	case "stackTrace":
+		return false, a.handleStackTrace(req)
+	case "continue":
+		return false, a.handleContinue(ctx, req)
 	case "threads":
 		return false, a.handleThreads(req)
 	case "disconnect":
@@ -196,12 +213,150 @@ func (a *adapter) handleLaunch(ctx context.Context, req *dap.Request) error {
 		return a.respondError(req, "browserNavigateFailed", err.Error())
 	}
 
+	a.opts.Browser.OnPaused(a.onPaused)
+	a.opts.Browser.OnResumed(a.onResumed)
+
 	if err := a.opts.Browser.EnableDebugger(ctx); err != nil {
 		a.log("frontend: Debugger.enable failed: %v", err)
 	}
 
 	a.launched = true
 	return a.respondOK(req, nil)
+}
+
+func (a *adapter) onPaused(ctx context.Context, ev browser.PausedEvent) {
+	frames := make([]frameEntry, 0, len(ev.CallFrames))
+	for _, f := range ev.CallFrames {
+		fe := frameEntry{
+			functionName:   f.FunctionName,
+			file:           f.URL,
+			line:           f.LineNumber + 1,
+			column:         f.ColumnNumber + 1,
+			cdpCallFrameID: f.CallFrameID,
+		}
+
+		if a.smIndex != nil {
+			if sova, ok := a.smIndex.OriginalPositionFor(sourcemap.Position{
+				Line:   f.LineNumber + 1,
+				Column: f.ColumnNumber,
+			}); ok {
+				fe.file = sova.File
+				fe.line = sova.Line
+				fe.column = sova.Column + 1
+			}
+		}
+
+		frames = append(frames, fe)
+	}
+
+	a.pausedMu.Lock()
+	for i := range frames {
+		a.nextFrameID++
+		frames[i].id = a.nextFrameID
+	}
+
+	a.pausedFrames = frames
+	a.pausedMu.Unlock()
+
+	body := dap.StoppedEventBody{
+		Reason:            dapStopReason(ev.Reason),
+		ThreadID:          1,
+		AllThreadsStopped: true,
+	}
+
+	if err := a.sendEvent("stopped", body); err != nil {
+		a.log("frontend: send stopped: %v", err)
+	}
+}
+
+func (a *adapter) onResumed(ctx context.Context) {
+	a.pausedMu.Lock()
+	a.pausedFrames = nil
+	a.pausedMu.Unlock()
+
+	if err := a.sendEvent("continued", dap.ContinuedEventBody{ThreadID: 1, AllThreadsContinued: true}); err != nil {
+		a.log("frontend: send continued: %v", err)
+	}
+}
+
+func dapStopReason(cdp string) string {
+	switch cdp {
+	case "":
+		return "breakpoint"
+	case "other", "assert", "OOM":
+		return "exception"
+	case "step", "stepInto", "stepOver", "stepOut":
+		return "step"
+	case "instrumentation", "ambiguous":
+		return "breakpoint"
+	default:
+		return cdp
+	}
+}
+
+func (a *adapter) handleStackTrace(req *dap.Request) error {
+	var args dap.StackTraceArguments
+	if len(req.Arguments) > 0 {
+		if err := json.Unmarshal(req.Arguments, &args); err != nil {
+			return a.respondError(req, "invalidArgs", err.Error())
+		}
+	}
+
+	a.pausedMu.Lock()
+	frames := append([]frameEntry(nil), a.pausedFrames...)
+	a.pausedMu.Unlock()
+
+	start := args.StartFrame
+	if start < 0 {
+		start = 0
+	}
+
+	if start > len(frames) {
+		start = len(frames)
+	}
+
+	end := len(frames)
+	if args.Levels > 0 && start+args.Levels < end {
+		end = start + args.Levels
+	}
+
+	out := make([]dap.StackFrame, 0, end-start)
+	for _, fe := range frames[start:end] {
+		out = append(out, dap.StackFrame{
+			ID:     fe.id,
+			Name:   frameName(fe.functionName),
+			Source: &dap.Source{Name: filepath.Base(fe.file), Path: fe.file},
+			Line:   fe.line,
+			Column: fe.column,
+		})
+	}
+
+	return a.respondOK(req, dap.StackTraceResponseBody{
+		StackFrames: out,
+		TotalFrames: len(frames),
+	})
+}
+
+func frameName(cdp string) string {
+	if cdp == "" {
+		return "(anonymous)"
+	}
+
+	return cdp
+}
+
+func (a *adapter) handleContinue(ctx context.Context, req *dap.Request) error {
+	if a.launched {
+		if err := a.opts.Browser.Resume(ctx); err != nil {
+			return a.respondError(req, "resumeFailed", err.Error())
+		}
+	}
+
+	a.pausedMu.Lock()
+	a.pausedFrames = nil
+	a.pausedMu.Unlock()
+
+	return a.respondOK(req, dap.ContinueResponseBody{AllThreadsContinued: true})
 }
 
 func (a *adapter) loadSourceMap(args dap.LaunchArguments) error {

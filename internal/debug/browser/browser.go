@@ -24,6 +24,50 @@ type Browser interface {
 	SetBreakpointByURL(ctx context.Context, spec BreakpointSpec) (BreakpointHandle, error)
 
 	RemoveBreakpoint(ctx context.Context, id string) error
+
+	OnPaused(fn PausedHandler)
+
+	OnResumed(fn ResumedHandler)
+
+	Resume(ctx context.Context) error
+}
+
+// PausedHandler is invoked once for every Debugger.paused CDP
+// event Chrome fires. The adapter uses it to translate JS frames
+// back to Sova, cache them, and push a DAP stopped event to the
+// IDE.
+type PausedHandler func(ctx context.Context, ev PausedEvent)
+
+// ResumedHandler is invoked once when Chrome resumes on its own
+// (e.g. user hits Continue in DevTools while our adapter is also
+// attached). Not fired for adapter-initiated Resume — callers can
+// safely tear down paused-state in their own Resume flow.
+type ResumedHandler func(ctx context.Context)
+
+// PausedEvent is Sova's Browser-layer representation of one CDP
+// Debugger.paused notification. Only fields the adapter needs
+// live here — richer state (async stacks, scope object IDs) can
+// be added later without touching the adapter's mainline.
+type PausedEvent struct {
+	Reason string
+
+	HitBreakpointIDs []string
+
+	CallFrames []CDPFrame
+}
+
+// CDPFrame is one JS call frame as CDP reports it. LineNumber
+// and ColumnNumber are 0-based (CDP convention).
+type CDPFrame struct {
+	CallFrameID string
+
+	FunctionName string
+
+	URL string
+
+	LineNumber int
+
+	ColumnNumber int
 }
 
 // BreakpointSpec captures everything CDP's Debugger.setBreakpointByUrl

@@ -193,3 +193,78 @@ type Breakpoint struct {
 type SetBreakpointsResponseBody struct {
 	Breakpoints []Breakpoint `json:"breakpoints"`
 }
+
+// StoppedEventBody is the body of a stopped event. Reason is
+// one of the DAP-defined values ('breakpoint', 'step',
+// 'exception', 'pause', 'entry', ...), or an adapter-specific
+// string if none of the above fits.
+type StoppedEventBody struct {
+	Reason string `json:"reason"`
+
+	Description string `json:"description,omitempty"`
+
+	ThreadID int `json:"threadId"`
+
+	PreserveFocusHint bool `json:"preserveFocusHint,omitempty"`
+
+	Text string `json:"text,omitempty"`
+
+	AllThreadsStopped bool `json:"allThreadsStopped,omitempty"`
+
+	HitBreakpointIDs []int `json:"hitBreakpointIds,omitempty"`
+}
+
+// ContinuedEventBody is the body of a continued event.
+type ContinuedEventBody struct {
+	ThreadID int `json:"threadId"`
+
+	AllThreadsContinued bool `json:"allThreadsContinued,omitempty"`
+}
+
+// StackTraceArguments is the request body for stackTrace.
+type StackTraceArguments struct {
+	ThreadID int `json:"threadId"`
+
+	StartFrame int `json:"startFrame,omitempty"`
+
+	Levels int `json:"levels,omitempty"`
+}
+
+// StackFrame is one entry in the stack-trace response.
+type StackFrame struct {
+	ID int `json:"id"`
+
+	Name string `json:"name"`
+
+	Source *Source `json:"source,omitempty"`
+
+	Line int `json:"line"`
+
+	Column int `json:"column"`
+
+	EndLine int `json:"endLine,omitempty"`
+
+	EndColumn int `json:"endColumn,omitempty"`
+
+	PresentationHint string `json:"presentationHint,omitempty"`
+}
+
+// StackTraceResponseBody wraps the frames slice + the total
+// frame count (which lets the IDE render 'showing 20 of 47').
+type StackTraceResponseBody struct {
+	StackFrames []StackFrame `json:"stackFrames"`
+
+	TotalFrames int `json:"totalFrames,omitempty"`
+}
+
+// ContinueArguments is the request body for continue.
+type ContinueArguments struct {
+	ThreadID int `json:"threadId"`
+
+	SingleThread bool `json:"singleThread,omitempty"`
+}
+
+// ContinueResponseBody is the response body for continue.
+type ContinueResponseBody struct {
+	AllThreadsContinued bool `json:"allThreadsContinued,omitempty"`
+}

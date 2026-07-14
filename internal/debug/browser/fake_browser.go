@@ -32,6 +32,11 @@ type Fake struct {
 
 	launched  bool
 	nextBPID  int
+
+	pausedFn  PausedHandler
+	resumedFn ResumedHandler
+
+	ResumeErr error
 }
 
 // Launch records the call and returns LaunchErr. Double-launch
@@ -102,6 +107,57 @@ func (f *Fake) RemoveBreakpoint(ctx context.Context, id string) error {
 
 	f.Events = append(f.Events, "removeBP:"+id)
 	return f.RemoveBreakpointErr
+}
+
+// OnPaused stores the adapter's paused callback so tests can
+// synthesize a CDP paused event via TriggerPaused.
+func (f *Fake) OnPaused(fn PausedHandler) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.pausedFn = fn
+}
+
+// OnResumed stores the adapter's resume callback.
+func (f *Fake) OnResumed(fn ResumedHandler) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.resumedFn = fn
+}
+
+// Resume records the call and returns ResumeErr.
+func (f *Fake) Resume(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, "resume")
+	return f.ResumeErr
+}
+
+// TriggerPaused invokes the registered paused handler
+// synchronously, letting tests drive the adapter's
+// stopped-event pipeline without a real browser.
+func (f *Fake) TriggerPaused(ctx context.Context, ev PausedEvent) {
+	f.mu.Lock()
+	fn := f.pausedFn
+	f.mu.Unlock()
+
+	if fn != nil {
+		fn(ctx, ev)
+	}
+}
+
+// TriggerResumed invokes the registered resumed handler
+// synchronously.
+func (f *Fake) TriggerResumed(ctx context.Context) {
+	f.mu.Lock()
+	fn := f.resumedFn
+	f.mu.Unlock()
+
+	if fn != nil {
+		fn(ctx)
+	}
 }
 
 // Close records the call and returns CloseErr.
