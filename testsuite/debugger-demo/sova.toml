@@ -1,0 +1,8 @@
+[package]
+name = "debugger-demo"
+version = "0.1.0"
+
+[project]
+entry = "src/backend.sova"
+
+[dependencies]

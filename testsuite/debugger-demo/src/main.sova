@@ -1,0 +1,21 @@
+package demo on frontend
+
+func refresh() {
+    markLoading(true)
+    let chars, _ = listCharacters()
+    if len(chars) > 0 {
+        setSelected(chars[0].name)
+    }
+    markLoading(false)
+}
+
+func saveDemo() {
+    markLoading(true)
+    let updated, _ = saveCharacter(1, "Alice the Bold", 4)
+    setSelected(updated.name)
+    markLoading(false)
+}
+
+func main() {
+    refresh()
+}

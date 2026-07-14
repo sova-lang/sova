@@ -1,0 +1,34 @@
+package demo on backend
+
+type Character {
+    id: int = 0
+    name: string = ""
+    level: int = 1
+}
+
+let characters: []Character = [
+    new Character(id: 1, name: "Alice", level: 3),
+    new Character(id: 2, name: "Bob", level: 7),
+]
+
+wire func listCharacters(): []Character {
+    return characters
+}
+
+wire func saveCharacter(id: int, name: string, level: int): Character {
+    for c in characters {
+        if c.id == id {
+            c.name = name
+            c.level = level
+            return c
+        }
+    }
+
+    let created = new Character(id: id, name: name, level: level)
+    characters = characters + [created]
+    return created
+}
+
+func main() {
+    println("debugger-demo backend up on 8080")
+}

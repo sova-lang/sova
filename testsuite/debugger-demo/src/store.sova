@@ -1,0 +1,17 @@
+package demo on frontend
+
+type CharacterStore {
+    @reactive loading: bool = false
+    @reactive lastError: string = ""
+    @reactive selected: string = ""
+}
+
+let store = new CharacterStore()
+
+func setSelected(name: string) {
+    store.selected = name
+}
+
+func markLoading(v: bool) {
+    store.loading = v
+}
