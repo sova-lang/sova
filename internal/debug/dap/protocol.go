@@ -328,3 +328,27 @@ type Variable struct {
 type VariablesResponseBody struct {
 	Variables []Variable `json:"variables"`
 }
+
+// EvaluateArguments is the request body for evaluate. Context
+// is one of 'watch', 'hover', 'repl', 'clipboard', or an
+// adapter-specific string.
+type EvaluateArguments struct {
+	Expression string `json:"expression"`
+
+	FrameID int `json:"frameId,omitempty"`
+
+	Context string `json:"context,omitempty"`
+}
+
+// EvaluateResponseBody is the response body for evaluate.
+type EvaluateResponseBody struct {
+	Result string `json:"result"`
+
+	Type string `json:"type,omitempty"`
+
+	VariablesReference int `json:"variablesReference"`
+
+	NamedVariables int `json:"namedVariables,omitempty"`
+
+	IndexedVariables int `json:"indexedVariables,omitempty"`
+}

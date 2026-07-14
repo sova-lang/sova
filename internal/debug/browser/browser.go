@@ -40,6 +40,8 @@ type Browser interface {
 	StepOut(ctx context.Context) error
 
 	GetProperties(ctx context.Context, objectID string) ([]CDPProperty, error)
+
+	EvaluateOnCallFrame(ctx context.Context, callFrameID, expression string) (*CDPRemoteObject, error)
 }
 
 // PausedHandler is invoked once for every Debugger.paused CDP

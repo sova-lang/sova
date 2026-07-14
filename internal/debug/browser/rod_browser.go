@@ -382,6 +382,36 @@ func convertRemoteObject(ro *proto.RuntimeRemoteObject) *CDPRemoteObject {
 	return out
 }
 
+func (b *rodBrowser) EvaluateOnCallFrame(ctx context.Context, callFrameID, expression string) (*CDPRemoteObject, error) {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return nil, errors.New("browser: not navigated")
+	}
+
+	res, err := (&proto.DebuggerEvaluateOnCallFrame{
+		CallFrameID:  proto.DebuggerCallFrameID(callFrameID),
+		Expression:   expression,
+		ReturnByValue: false,
+	}).Call(page)
+	if err != nil {
+		return nil, err
+	}
+
+	if res.ExceptionDetails != nil {
+		msg := res.ExceptionDetails.Text
+		if res.ExceptionDetails.Exception != nil && res.ExceptionDetails.Exception.Description != "" {
+			msg = res.ExceptionDetails.Exception.Description
+		}
+
+		return nil, errors.New(msg)
+	}
+
+	return convertRemoteObject(res.Result), nil
+}
+
 func (b *rodBrowser) RemoveBreakpoint(ctx context.Context, id string) error {
 	b.mu.Lock()
 	page := b.page

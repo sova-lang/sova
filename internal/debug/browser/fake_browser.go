@@ -45,6 +45,10 @@ type Fake struct {
 	Properties map[string][]CDPProperty
 
 	GetPropertiesErr error
+
+	Evaluations map[string]*CDPRemoteObject
+	EvaluatedExprs []string
+	EvaluateErr    error
 }
 
 // Launch records the call and returns LaunchErr. Double-launch
@@ -214,6 +218,27 @@ func (f *Fake) GetProperties(ctx context.Context, objectID string) ([]CDPPropert
 	}
 
 	return []CDPProperty{}, nil
+}
+
+// EvaluateOnCallFrame records the expression, records the
+// call, and returns Evaluations[expression] when the test
+// pre-seeded a canned response. Otherwise returns a stub with
+// Description = "<no eval>".
+func (f *Fake) EvaluateOnCallFrame(ctx context.Context, callFrameID, expression string) (*CDPRemoteObject, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, "eval:"+callFrameID+":"+expression)
+	f.EvaluatedExprs = append(f.EvaluatedExprs, expression)
+	if f.EvaluateErr != nil {
+		return nil, f.EvaluateErr
+	}
+
+	if ro, ok := f.Evaluations[expression]; ok {
+		return ro, nil
+	}
+
+	return &CDPRemoteObject{Type: "undefined", Description: "<no eval>"}, nil
 }
 
 // Close records the call and returns CloseErr.

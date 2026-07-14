@@ -188,6 +188,8 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 		return false, a.handleStep(ctx, req, a.opts.Browser.StepOut)
 	case "pause":
 		return false, a.handlePause(ctx, req)
+	case "evaluate":
+		return false, a.handleEvaluate(ctx, req)
 	case "threads":
 		return false, a.handleThreads(req)
 	case "disconnect":
@@ -412,6 +414,185 @@ func (a *adapter) handleStep(ctx context.Context, req *dap.Request, cdpStep func
 	a.resetVarRefs()
 
 	return a.respondOK(req, nil)
+}
+
+func (a *adapter) handleEvaluate(ctx context.Context, req *dap.Request) error {
+	var args dap.EvaluateArguments
+	if len(req.Arguments) > 0 {
+		if err := json.Unmarshal(req.Arguments, &args); err != nil {
+			return a.respondError(req, "invalidArgs", err.Error())
+		}
+	}
+
+	if strings.TrimSpace(args.Expression) == "" {
+		return a.respondError(req, "emptyExpression", "evaluate needs a non-empty expression")
+	}
+
+	a.pausedMu.Lock()
+	var frame *frameEntry
+	for i := range a.pausedFrames {
+		if a.pausedFrames[i].id == args.FrameID {
+			frame = &a.pausedFrames[i]
+			break
+		}
+	}
+
+	if frame == nil && len(a.pausedFrames) > 0 && args.FrameID == 0 {
+		frame = &a.pausedFrames[0]
+	}
+
+	a.pausedMu.Unlock()
+
+	if frame == nil || frame.cdpCallFrameID == "" {
+		return a.respondError(req, "noFrame", "evaluate requires a paused frame")
+	}
+
+	js := a.rewriteSovaExprToJS(args.Expression, frame)
+
+	ro, err := a.opts.Browser.EvaluateOnCallFrame(ctx, frame.cdpCallFrameID, js)
+	if err != nil {
+		return a.respondError(req, "evaluateFailed", err.Error())
+	}
+
+	if ro == nil {
+		return a.respondOK(req, dap.EvaluateResponseBody{Result: "undefined"})
+	}
+
+	varRef := 0
+	if ro.ObjectID != "" && ro.Type == "object" {
+		varRef = a.allocVarRef("object", ro.ObjectID)
+	}
+
+	typ := ro.ClassName
+	if typ == "" {
+		typ = ro.Type
+	}
+
+	return a.respondOK(req, dap.EvaluateResponseBody{
+		Result:             renderRemoteValue(ro),
+		Type:               typ,
+		VariablesReference: varRef,
+	})
+}
+
+func (a *adapter) rewriteSovaExprToJS(expr string, frame *frameEntry) string {
+	trimmed := strings.TrimSpace(expr)
+
+	i := 0
+	for i < len(trimmed) && isIdentByte(trimmed[i], i == 0) {
+		i++
+	}
+
+	if i == 0 {
+		return expr
+	}
+
+	head := trimmed[:i]
+	rest := trimmed[i:]
+
+	if a.sidecarDoc == nil {
+		return expr
+	}
+
+	if mangled, ok := a.lookupOriginalMangled(head, frame); ok {
+		return mangled + rest
+	}
+
+	return expr
+}
+
+func (a *adapter) lookupOriginalMangled(original string, frame *frameEntry) (string, bool) {
+	if a.sidecarDoc == nil {
+		return "", false
+	}
+
+	best := ""
+	bestScopeDepth := -1
+
+	candidateScopes := a.scopesAtFrame(frame)
+	for mangled, sym := range a.sidecarDoc.Syms {
+		if sym.Original != original {
+			continue
+		}
+
+		depth, ok := candidateScopes[sym.Scope]
+		if !ok {
+			continue
+		}
+
+		if depth > bestScopeDepth {
+			best = mangled
+			bestScopeDepth = depth
+		}
+	}
+
+	if best != "" {
+		return best, true
+	}
+
+	for mangled, sym := range a.sidecarDoc.Syms {
+		if sym.Original == original {
+			return mangled, true
+		}
+	}
+
+	return "", false
+}
+
+func (a *adapter) scopesAtFrame(frame *frameEntry) map[int]int {
+	out := map[int]int{0: 0}
+	if a.sidecarDoc == nil || frame == nil {
+		return out
+	}
+
+	byID := map[int]sidecar.Scope{}
+	for _, s := range a.sidecarDoc.Scopes {
+		byID[s.ID] = s
+	}
+
+	current := 0
+	for _, s := range a.sidecarDoc.Scopes {
+		if s.File != frame.file {
+			continue
+		}
+
+		if frame.line >= s.StartLine && frame.line <= s.EndLine {
+			if s.ID > current {
+				current = s.ID
+			}
+		}
+	}
+
+	depth := 1
+	for cur := current; cur != 0; {
+		out[cur] = depth
+		depth++
+
+		p := byID[cur]
+		cur = p.Parent
+	}
+
+	return out
+}
+
+func isIdentByte(b byte, first bool) bool {
+	if b == '_' {
+		return true
+	}
+
+	if b >= 'a' && b <= 'z' {
+		return true
+	}
+
+	if b >= 'A' && b <= 'Z' {
+		return true
+	}
+
+	if !first && b >= '0' && b <= '9' {
+		return true
+	}
+
+	return false
 }
 
 func (a *adapter) handlePause(ctx context.Context, req *dap.Request) error {
