@@ -121,12 +121,13 @@ func Run(ctx context.Context, opts Options) error {
 	}()
 
 	m := &mux{
-		out:      opts.Writer,
-		frontIn:  frontRxW,
-		backIn:   backRxW,
-		log:      log,
-		pending:  map[int]*pendingIDE{},
-		nextSeq:  1000,
+		out:     opts.Writer,
+		frontIn: frontRxW,
+		backIn:  backRxW,
+		log:     log,
+		pending: map[int]*pendingIDE{},
+		traces:  map[string]*wireTraceState{},
+		nextSeq: 1000,
 	}
 
 	ideCh := readFramesInto(bufio.NewReader(opts.Reader))
@@ -156,6 +157,24 @@ type mux struct {
 
 	pendingMu sync.Mutex
 	pending   map[int]*pendingIDE
+
+	traceMu sync.Mutex
+	traces  map[string]*wireTraceState
+}
+
+// wireTraceState tracks one X-Sova-Wire-Trace id as it appears
+// on both sides. When both frontend and backend have reported a
+// pause carrying this trace, the mux emits a correlated
+// 'output' event so the IDE's debug console shows the two
+// pauses as related.
+type wireTraceState struct {
+	frontendSeen     bool
+	frontendThreadID int
+
+	backendSeen     bool
+	backendThreadID int
+
+	announced bool
 }
 
 type framedMessage struct {
@@ -743,12 +762,84 @@ func bumpThreadID(t any, offset int) any {
 }
 
 func (m *mux) handleChildEvent(msg map[string]any, from side) {
+	if strAt(msg, "event") == "sova-wire-trace" {
+		m.ingestWireTraceEvent(msg, from)
+		return
+	}
+
 	if from == sideBack {
 		bumpEventThreadID(msg, BackendThreadOffset)
 	}
 
 	msg["seq"] = m.takeSeq()
 	m.writeIDEFrame(msg)
+}
+
+// ingestWireTraceEvent absorbs a sova-wire-trace event from
+// either child, updates the trace bookkeeping, and — when both
+// sides have reported the same trace — emits a DAP 'output'
+// event that names the pair for the IDE's debug console. The
+// original custom event never reaches the IDE; the mux is the
+// only intended consumer.
+func (m *mux) ingestWireTraceEvent(msg map[string]any, from side) {
+	body, _ := msg["body"].(map[string]any)
+	if body == nil {
+		return
+	}
+
+	trace := strAt(body, "trace")
+	if trace == "" {
+		return
+	}
+
+	tid := intAt(body, "threadId")
+
+	var announce bool
+
+	m.traceMu.Lock()
+	st, ok := m.traces[trace]
+	if !ok {
+		st = &wireTraceState{}
+		m.traces[trace] = st
+	}
+
+	if from == sideFront {
+		st.frontendSeen = true
+		st.frontendThreadID = tid
+	} else {
+		st.backendSeen = true
+		st.backendThreadID = tid
+	}
+
+	if st.frontendSeen && st.backendSeen && !st.announced {
+		st.announced = true
+		announce = true
+	}
+
+	front, back := st.frontendThreadID, st.backendThreadID+BackendThreadOffset
+
+	m.traceMu.Unlock()
+
+	if !announce {
+		return
+	}
+
+	line := fmt.Sprintf(
+		"[wire=%s] frontend paused on thread %d ↔ backend paused on thread %d — one request, two frames\n",
+		trace, front, back,
+	)
+
+	m.writeIDEFrame(map[string]any{
+		"seq":   m.takeSeq(),
+		"type":  "event",
+		"event": "output",
+		"body": map[string]any{
+			"category": "console",
+			"output":   line,
+		},
+	})
+
+	m.log("mux: correlated wire trace %s (frontend thread %d, backend thread %d)", trace, front, back)
 }
 
 func bumpEventThreadID(msg map[string]any, offset int) {

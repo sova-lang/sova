@@ -373,7 +373,30 @@ Config: `sova.toml`'s existing `[debug]` section (new) chooses browser, DAP port
 
 Deliverable: **one F5 → both sides debugged, in the same session, in the same IDE window.**
 
-### Phase 5 — Wire-boundary correlation (~2 weeks)
+### Phase 5 — Wire-boundary correlation (~2 weeks) — DONE (MVP)
+
+Delivered on the `debugger` branch across three milestones (M-A trace propagation, M-B adapter probing, M-C mux correlation). MVP scope: the marketing-screenshot correlation between a frontend and backend pause on the same request. The "step into wire call" magic (5.4) is deferred — sufficient signal for a follow-up.
+
+Usage (no user-visible config; happens automatically):
+
+1. Every JS wire client call now attaches `X-Sova-Wire-Trace: <uuid>` and sets `globalThis.__sovaCurrentWireTrace()` for the duration.
+2. Every Go wire handler reads that header and stashes it in a goid-keyed `sync.Map` so `__sovaCurrentWireTrace()` (Go) returns it for the whole handler goroutine.
+3. On any pause, each adapter evaluates its side's `__sovaCurrentWireTrace()` and emits a custom `sova-wire-trace` DAP event with `{ side, trace, threadId }`.
+4. The mux consumes both children's `sova-wire-trace` events (never forwards them to the IDE). When it sees the same trace on both sides, it emits one DAP `output` event to the IDE's debug console:
+
+```
+[wire=7f3a-abcd] frontend paused on thread 1 ↔ backend paused on thread 10007 — one request, two frames
+```
+
+Package layout:
+
+- `internal/codegen/golang/wire_trace.go` — const `wireTraceHeader` + `emitWireTraceHelpers` (goid trick + `sync.Map` + Set / Clear / Current).
+- `internal/codegen/javascript/wire_client_runtime.go` — trace generation + header attach + `globalThis.__sovaCurrentWireTrace()`.
+- `internal/debug/adapter/frontend/adapter.go` — `emitWireTraceIfAny` runs `Debugger.evaluateOnCallFrame` on pause.
+- `internal/debug/adapter/backend/adapter.go` — `probeWireTrace` chains `stackTrace` + `evaluate` via internal probe seqs (`probeSeqBase = 900_000_000`) that route back through `consumeProbeResponse` without reaching the IDE.
+- `internal/debug/adapter/mux/mux.go` — `wireTraceState` map, `ingestWireTraceEvent`, one-shot announcement per trace.
+
+
 
 The Sova USP. Nothing else has this natively.
 
