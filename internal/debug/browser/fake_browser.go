@@ -53,6 +53,7 @@ type Fake struct {
 	GlobalEvaluations map[string]*CDPRemoteObject
 	GlobalEvaluatedExprs []string
 	EvaluateGlobalErr    error
+	EvaluateGlobalOverride func(expr string) *CDPRemoteObject
 
 	AddedBindings []string
 	AddBindingErr error
@@ -255,16 +256,27 @@ func (f *Fake) EvaluateOnCallFrame(ctx context.Context, callFrameID, expression 
 // pre-seeded a canned response.
 func (f *Fake) EvaluateGlobal(ctx context.Context, expression string) (*CDPRemoteObject, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	override := f.EvaluateGlobalOverride
+	err := f.EvaluateGlobalErr
 
 	f.Events = append(f.Events, "evalGlobal:"+expression)
 	f.GlobalEvaluatedExprs = append(f.GlobalEvaluatedExprs, expression)
-	if f.EvaluateGlobalErr != nil {
-		return nil, f.EvaluateGlobalErr
+
+	canned, ok := f.GlobalEvaluations[expression]
+	f.mu.Unlock()
+
+	if err != nil {
+		return nil, err
 	}
 
-	if ro, ok := f.GlobalEvaluations[expression]; ok {
-		return ro, nil
+	if override != nil {
+		if ro := override(expression); ro != nil {
+			return ro, nil
+		}
+	}
+
+	if ok {
+		return canned, nil
 	}
 
 	return &CDPRemoteObject{Type: "undefined"}, nil

@@ -431,7 +431,27 @@ Async-safe? Not fully — see Risks.
 
 Deliverable: **one debug session spans the whole request lifecycle.** This is worth marketing screenshots.
 
-### Phase 6 — Reactive-graph + composable-tree inspectors (~1 week)
+### Phase 6 — Reactive-graph + composable-tree inspectors (~1 week) — DONE (MVP)
+
+Delivered on the `debugger` branch across three milestones (M-A reactive-change instrumentation, M-B `sovaReactiveFields` request, M-C `sovaComposableTree` request). MVP scope: the debugger surface is wired end-to-end; the Strix-side composable-tree hook (`globalThis.__strixDebugTree()`) is not yet provided by Strix itself — when it lands, the adapter picks it up transparently.
+
+Wired custom DAP requests + events:
+
+| Kind | Name | Purpose |
+|---|---|---|
+| Event | `sova-reactive-change` | Every `set<Field>` on any `@reactive` field fires this with `{ side, owner, field, oldVal, newVal }`. |
+| Request | `sovaReactiveFields` | Returns the sidecar's full `@reactive` catalogue as `{ fields: [{owner, field, setter, observer}, ...] }`. |
+| Request | `sovaComposableTree` | Evaluates `globalThis.__strixDebugTree()` in the browser; returns `{ installed, tree }`. Backend answers with `installed:false, reason:"composable tree is a frontend concern"`. |
+
+Runtime + adapter plumbing:
+
+- `internal/codegen/javascript/emitter_stmts.go` — every generated reactive setter appends an optional-hook block that calls `globalThis.__sovaDebugReactiveChange(className, fieldName, __old, v, this)` when set. Zero cost when the debugger isn't attached.
+- `internal/debug/browser` — new methods `EvaluateGlobal`, `AddBinding`, `OnBindingCalled`; fake grows `EvaluateGlobalOverride` and `TriggerBindingCalled`; rod side wires `Runtime.addBinding` + `Runtime.bindingCalled`.
+- `internal/debug/adapter/frontend/adapter.go` — `installReactiveHook` on launch registers the `__sovaDebugReactiveBinding` and plants the JS shim that pipes every setter firing through it; `onReactiveBinding` decodes payload + emits `sova-reactive-change`.
+- `internal/debug/mapping/mapping.go` — `Mapper.ReactiveFields()` lifts the sidecar's `Reactive` list into the target-agnostic shape adapters consume; both `JSMapper` and `GoMapper` implement it identically.
+- `internal/debug/adapter/backend/adapter.go` — `maybeAnswerLocally` intercepts Sova-specific requests before the dlv forward so the mux's broadcast+first-success routing always sees a well-formed response from both sides.
+
+
 
 DAP has a concept of "variable presentation hints" that IDEs use for custom views.
 

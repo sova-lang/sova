@@ -207,9 +207,40 @@ func (a *adapter) maybeAnswerLocally(payload []byte) bool {
 	switch strAt(msg, "command") {
 	case "sovaReactiveFields":
 		return a.answerSovaReactiveFields(msg)
+	case "sovaComposableTree":
+		return a.answerLocalOK(msg, "sovaComposableTree", map[string]any{
+			"tree":      nil,
+			"installed": false,
+			"reason":    "composable tree is a frontend concern",
+		})
 	}
 
 	return false
+}
+
+func (a *adapter) answerLocalOK(msg map[string]any, command string, body any) bool {
+	resp := map[string]any{
+		"seq":         0,
+		"type":        "response",
+		"request_seq": intAt(msg, "seq"),
+		"success":     true,
+		"command":     command,
+		"body":        body,
+	}
+
+	out, err := json.Marshal(resp)
+	if err != nil {
+		return true
+	}
+
+	a.ideWriteMu.Lock()
+	defer a.ideWriteMu.Unlock()
+
+	if err := dap.WriteMessage(a.opts.Writer, out); err != nil {
+		a.log("backend: send %s: %v", command, err)
+	}
+
+	return true
 }
 
 func (a *adapter) answerSovaReactiveFields(msg map[string]any) bool {

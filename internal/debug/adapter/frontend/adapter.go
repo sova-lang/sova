@@ -199,6 +199,8 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 		return false, a.handleEvaluate(ctx, req)
 	case "sovaReactiveFields":
 		return false, a.handleSovaReactiveFields(req)
+	case "sovaComposableTree":
+		return false, a.handleSovaComposableTree(ctx, req)
 	case "threads":
 		return false, a.handleThreads(req)
 	case "disconnect":
@@ -351,6 +353,53 @@ func (a *adapter) handleSovaReactiveFields(req *dap.Request) error {
 	}
 
 	return a.respondOK(req, map[string]any{"fields": fields})
+}
+
+// handleSovaComposableTree is the Phase 6 M-C surface. It
+// asks the running app's Strix runtime for a snapshot of the
+// mounted composable tree via a well-known JS hook:
+//
+//   globalThis.__strixDebugTree && __strixDebugTree()
+//
+// When Strix installs that hook (a straightforward
+// runtime-side change), IDE plugins consuming this request
+// get a JSON tree of every mounted component. Until then the
+// response body has tree=null + installed=false so callers
+// can render 'the Strix debug hook isn't loaded' without a
+// hard failure.
+func (a *adapter) handleSovaComposableTree(ctx context.Context, req *dap.Request) error {
+	if !a.launched || a.browser == nil {
+		return a.respondOK(req, map[string]any{"tree": nil, "installed": false, "reason": "not launched"})
+	}
+
+	expr := `(function(){
+  if (typeof globalThis === 'undefined' || typeof globalThis.__strixDebugTree !== 'function') {
+    return JSON.stringify({installed: false, tree: null});
+  }
+  try {
+    var t = globalThis.__strixDebugTree();
+    return JSON.stringify({installed: true, tree: t});
+  } catch (e) {
+    return JSON.stringify({installed: true, tree: null, error: String(e && e.message || e)});
+  }
+})()`
+
+	ro, err := a.browser.EvaluateGlobal(ctx, expr)
+	if err != nil {
+		return a.respondError(req, "composableTreeEvaluateFailed", err.Error())
+	}
+
+	raw := extractStringValue(ro)
+	if raw == "" {
+		return a.respondOK(req, map[string]any{"tree": nil, "installed": false})
+	}
+
+	var body map[string]any
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		return a.respondOK(req, map[string]any{"tree": nil, "installed": false, "reason": "bad payload"})
+	}
+
+	return a.respondOK(req, body)
 }
 
 // onReactiveBinding is invoked once per Runtime.bindingCalled
