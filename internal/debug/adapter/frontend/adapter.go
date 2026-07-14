@@ -24,6 +24,7 @@ import (
 
 	"sova/internal/debug/browser"
 	"sova/internal/debug/dap"
+	"sova/internal/debug/mapping"
 	"sova/internal/debug/sidecar"
 	"sova/internal/debug/sourcemap"
 )
@@ -86,8 +87,7 @@ type adapter struct {
 
 	launched bool
 
-	sm             *sourcemap.SourceMap
-	smIndex        *sourcemap.Index
+	mapper         *mapping.JSMapper
 	scriptURLRegex string
 
 	bpMu       sync.Mutex
@@ -96,8 +96,6 @@ type adapter struct {
 	pausedMu    sync.Mutex
 	pausedFrames []frameEntry
 	nextFrameID  int
-
-	sidecarDoc *sidecar.Doc
 
 	varRefMu    sync.Mutex
 	varRefTable map[int]varRefEntry
@@ -228,12 +226,8 @@ func (a *adapter) handleLaunch(ctx context.Context, req *dap.Request) error {
 		return a.respondError(req, "alreadyLaunched", "session already launched")
 	}
 
-	if err := a.loadSourceMap(args); err != nil {
+	if err := a.buildMapper(args); err != nil {
 		return a.respondError(req, "sourceMapLoad", err.Error())
-	}
-
-	if err := a.loadSidecar(args); err != nil {
-		a.log("frontend: sidecar load: %v", err)
 	}
 
 	if err := a.opts.Browser.Launch(ctx); err != nil {
@@ -268,8 +262,8 @@ func (a *adapter) onPaused(ctx context.Context, ev browser.PausedEvent) {
 			scopeChain:     f.ScopeChain,
 		}
 
-		if a.smIndex != nil {
-			if sova, ok := a.smIndex.OriginalPositionFor(sourcemap.Position{
+		if a.mapper != nil {
+			if sova, ok := a.mapper.TargetToSova(mapping.Position{
 				Line:   f.LineNumber + 1,
 				Column: f.ColumnNumber,
 			}); ok {
@@ -490,68 +484,39 @@ func (a *adapter) rewriteSovaExprToJS(expr string, frame *frameEntry) string {
 	head := trimmed[:i]
 	rest := trimmed[i:]
 
-	if a.sidecarDoc == nil {
+	if a.mapper == nil {
 		return expr
 	}
 
-	if mangled, ok := a.lookupOriginalMangled(head, frame); ok {
+	file := ""
+	line := 0
+	if frame != nil {
+		file = frame.file
+		line = frame.line
+	}
+
+	if mangled, ok := a.mapper.FindMangled(head, file, line); ok {
 		return mangled + rest
 	}
 
 	return expr
 }
 
-func (a *adapter) lookupOriginalMangled(original string, frame *frameEntry) (string, bool) {
-	if a.sidecarDoc == nil {
-		return "", false
-	}
-
-	best := ""
-	bestScopeDepth := -1
-
-	candidateScopes := a.scopesAtFrame(frame)
-	for mangled, sym := range a.sidecarDoc.Syms {
-		if sym.Original != original {
-			continue
-		}
-
-		depth, ok := candidateScopes[sym.Scope]
-		if !ok {
-			continue
-		}
-
-		if depth > bestScopeDepth {
-			best = mangled
-			bestScopeDepth = depth
-		}
-	}
-
-	if best != "" {
-		return best, true
-	}
-
-	for mangled, sym := range a.sidecarDoc.Syms {
-		if sym.Original == original {
-			return mangled, true
-		}
-	}
-
-	return "", false
-}
-
 func (a *adapter) scopesAtFrame(frame *frameEntry) map[int]int {
 	out := map[int]int{0: 0}
-	if a.sidecarDoc == nil || frame == nil {
+	if a.mapper == nil || frame == nil {
 		return out
 	}
 
-	byID := map[int]sidecar.Scope{}
-	for _, s := range a.sidecarDoc.Scopes {
+	scopes := a.mapper.Scopes()
+
+	byID := map[int]mapping.ScopeInfo{}
+	for _, s := range scopes {
 		byID[s.ID] = s
 	}
 
 	current := 0
-	for _, s := range a.sidecarDoc.Scopes {
+	for _, s := range scopes {
 		if s.File != frame.file {
 			continue
 		}
@@ -607,51 +572,56 @@ func (a *adapter) handlePause(ctx context.Context, req *dap.Request) error {
 	return a.respondOK(req, nil)
 }
 
-func (a *adapter) loadSourceMap(args dap.LaunchArguments) error {
-	path := args.SourceMap
-	if path == "" && args.ProjectRoot != "" {
-		path = filepath.Join(args.ProjectRoot, ".output", "output.js.map")
+func (a *adapter) buildMapper(args dap.LaunchArguments) error {
+	smPath := args.SourceMap
+	if smPath == "" && args.ProjectRoot != "" {
+		smPath = filepath.Join(args.ProjectRoot, ".output", "output.js.map")
 	}
 
-	if path == "" {
+	var sm *sourcemap.SourceMap
+	if smPath != "" {
+		parsed, err := sourcemap.ParseFile(smPath)
+		if err != nil {
+			return fmt.Errorf("load source map %s: %w", smPath, err)
+		}
+
+		sm = parsed
+	}
+
+	scPath := args.Sidecar
+	if scPath == "" && args.ProjectRoot != "" {
+		scPath = filepath.Join(args.ProjectRoot, ".output", "output.js.sova-debug.json")
+	}
+
+	var doc *sidecar.Doc
+	if scPath != "" {
+		parsed, err := sidecar.ParseFile(scPath)
+		if err != nil {
+			a.log("frontend: sidecar load: %v", err)
+		} else {
+			doc = parsed
+		}
+	}
+
+	if sm == nil && doc == nil {
 		return nil
 	}
 
-	sm, err := sourcemap.ParseFile(path)
-	if err != nil {
-		return fmt.Errorf("load %s: %w", path, err)
+	m := mapping.NewJS(sm, doc)
+	a.mapper = m
+
+	if marker := m.TargetFileMarker(); marker != "" {
+		a.scriptURLRegex = ".*" + regexp.QuoteMeta(marker) + `(\?.*)?$`
 	}
 
-	a.sm = sm
-	a.smIndex = sourcemap.NewIndex(sm)
-
-	fileMarker := sm.File
-	if fileMarker == "" {
-		fileMarker = filepath.Base(strings.TrimSuffix(path, ".map"))
+	if sm != nil {
+		a.log("frontend: source map loaded (%s, %d sources)", smPath, len(sm.Sources))
 	}
 
-	a.scriptURLRegex = ".*" + regexp.QuoteMeta(fileMarker) + `(\?.*)?$`
-	a.log("frontend: source map loaded (%s, %d sources)", path, len(sm.Sources))
-	return nil
-}
-
-func (a *adapter) loadSidecar(args dap.LaunchArguments) error {
-	path := args.Sidecar
-	if path == "" && args.ProjectRoot != "" {
-		path = filepath.Join(args.ProjectRoot, ".output", "output.js.sova-debug.json")
+	if doc != nil {
+		a.log("frontend: sidecar loaded (%s, %d syms)", scPath, len(doc.Syms))
 	}
 
-	if path == "" {
-		return nil
-	}
-
-	doc, err := sidecar.ParseFile(path)
-	if err != nil {
-		return fmt.Errorf("load %s: %w", path, err)
-	}
-
-	a.sidecarDoc = doc
-	a.log("frontend: sidecar loaded (%s, %d syms)", path, len(doc.Syms))
 	return nil
 }
 
@@ -804,11 +774,11 @@ func (a *adapter) handleVariables(ctx context.Context, req *dap.Request) error {
 }
 
 func (a *adapter) demangleName(mangled string) string {
-	if a.sidecarDoc == nil {
+	if a.mapper == nil {
 		return mangled
 	}
 
-	if sym, ok := a.sidecarDoc.Syms[mangled]; ok && sym.Original != "" {
+	if sym, ok := a.mapper.ResolveSym(mangled); ok && sym.Original != "" {
 		return sym.Original
 	}
 
@@ -816,8 +786,8 @@ func (a *adapter) demangleName(mangled string) string {
 }
 
 func (a *adapter) demangleType(mangled string, ro *browser.CDPRemoteObject) string {
-	if a.sidecarDoc != nil {
-		if sym, ok := a.sidecarDoc.Syms[mangled]; ok && sym.Type != "" {
+	if a.mapper != nil {
+		if sym, ok := a.mapper.ResolveSym(mangled); ok && sym.Type != "" {
 			return sym.Type
 		}
 	}
@@ -857,7 +827,7 @@ func (a *adapter) handleSetBreakpoints(ctx context.Context, req *dap.Request) er
 		}
 	}
 
-	if a.smIndex == nil {
+	if a.mapper == nil {
 		out := make([]dap.Breakpoint, len(args.Breakpoints))
 		for i, bp := range args.Breakpoints {
 			out[i] = dap.Breakpoint{Verified: false, Line: bp.Line, Message: "no source map loaded"}
@@ -893,34 +863,23 @@ func (a *adapter) handleSetBreakpoints(ctx context.Context, req *dap.Request) er
 
 	a.bpMu.Unlock()
 
-	resolved := a.resolveSource(sourceKey)
-
 	body := dap.SetBreakpointsResponseBody{Breakpoints: make([]dap.Breakpoint, 0, len(args.Breakpoints))}
 	ids := make([]string, 0, len(args.Breakpoints))
 	for _, bp := range args.Breakpoints {
-		if resolved == "" {
-			body.Breakpoints = append(body.Breakpoints, dap.Breakpoint{
-				Verified: false, Line: bp.Line,
-				Message: fmt.Sprintf("source %q not in source map", sourceKey),
-			})
-
-			continue
-		}
-
 		col := bp.Column - 1
 		if col < 0 {
 			col = 0
 		}
 
-		gen, ok := a.smIndex.GeneratedPositionFor(sourcemap.Position{
-			File:   resolved,
+		gen, ok := a.mapper.SovaToTarget(mapping.Position{
+			File:   sourceKey,
 			Line:   bp.Line,
 			Column: col,
 		})
 		if !ok {
 			body.Breakpoints = append(body.Breakpoints, dap.Breakpoint{
 				Verified: false, Line: bp.Line,
-				Message: "no mapping for this position",
+				Message: fmt.Sprintf("no mapping for %s:%d", sourceKey, bp.Line),
 			})
 
 			continue
@@ -956,35 +915,6 @@ func (a *adapter) handleSetBreakpoints(ctx context.Context, req *dap.Request) er
 	}
 
 	return a.respondOK(req, body)
-}
-
-func (a *adapter) resolveSource(path string) string {
-	if a.sm == nil || path == "" {
-		return ""
-	}
-
-	for _, s := range a.sm.Sources {
-		if s == path {
-			return s
-		}
-	}
-
-	clean := filepath.Clean(path)
-	for _, s := range a.sm.Sources {
-		sc := filepath.Clean(s)
-		if strings.HasSuffix(clean, sc) || strings.HasSuffix(sc, clean) {
-			return s
-		}
-	}
-
-	base := filepath.Base(path)
-	for _, s := range a.sm.Sources {
-		if filepath.Base(s) == base {
-			return s
-		}
-	}
-
-	return ""
 }
 
 func (a *adapter) handleThreads(req *dap.Request) error {
