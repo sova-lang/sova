@@ -26,6 +26,43 @@ if (typeof globalThis !== 'undefined') {
   globalThis.__sovaAddOnUnauthorized = __sovaAddOnUnauthorized;
 }
 
+const __sovaWireTraceHeader = 'X-Sova-Wire-Trace';
+let __sovaCurrentWireTraceValue = '';
+
+function __sovaNewWireTrace() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  const rand = (n) => Math.floor(Math.random() * n).toString(16);
+  return rand(0xffffffff).padStart(8, '0') + '-' + rand(0xffff).padStart(4, '0') + '-' + rand(0xffff).padStart(4, '0') + '-' + rand(0xffff).padStart(4, '0') + '-' + rand(0xffffffff).padStart(8, '0') + rand(0xffff).padStart(4, '0');
+}
+
+function __sovaCurrentWireTrace() { return __sovaCurrentWireTraceValue; }
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.__sovaCurrentWireTrace = __sovaCurrentWireTrace;
+}
+
+function __sovaAttachTraceHeader(opts, trace) {
+  opts = opts || {};
+  const existing = opts.headers;
+  if (existing instanceof Headers) {
+    existing.set(__sovaWireTraceHeader, trace);
+  } else if (Array.isArray(existing)) {
+    let seen = false;
+    for (const pair of existing) {
+      if (Array.isArray(pair) && String(pair[0]).toLowerCase() === __sovaWireTraceHeader.toLowerCase()) {
+        pair[1] = trace; seen = true; break;
+      }
+    }
+    if (!seen) existing.push([__sovaWireTraceHeader, trace]);
+  } else {
+    opts.headers = Object.assign({}, existing || {});
+    opts.headers[__sovaWireTraceHeader] = trace;
+  }
+  return opts;
+}
+
 async function __sovaWireCall(ctx) {
   ctx.aborted = false;
   for (const h of __sovaWireHooks.beforeCall) {
@@ -35,18 +72,29 @@ async function __sovaWireCall(ctx) {
   if (ctx.aborted) {
     return { ok: false, status: 401, type: 'basic', headers: new Headers(), json: async () => ({}), text: async () => '', blob: async () => new Blob() };
   }
-  let res = await fetch(ctx.url, ctx.opts);
-  if (res.status === 401 && __sovaWireHooks.onUnauthorized.length > 0) {
-    let retry = false;
-    for (const h of __sovaWireHooks.onUnauthorized) {
-      try {
-        if (await h(ctx)) { retry = true; break; }
-      } catch (_) {}
+
+  const trace = __sovaNewWireTrace();
+  ctx.trace = trace;
+  ctx.opts = __sovaAttachTraceHeader(ctx.opts, trace);
+
+  const prevTrace = __sovaCurrentWireTraceValue;
+  __sovaCurrentWireTraceValue = trace;
+  try {
+    let res = await fetch(ctx.url, ctx.opts);
+    if (res.status === 401 && __sovaWireHooks.onUnauthorized.length > 0) {
+      let retry = false;
+      for (const h of __sovaWireHooks.onUnauthorized) {
+        try {
+          if (await h(ctx)) { retry = true; break; }
+        } catch (_) {}
+      }
+      if (retry) {
+        res = await fetch(ctx.url, ctx.opts);
+      }
     }
-    if (retry) {
-      res = await fetch(ctx.url, ctx.opts);
-    }
+    return res;
+  } finally {
+    __sovaCurrentWireTraceValue = prevTrace;
   }
-  return res;
 }
 `

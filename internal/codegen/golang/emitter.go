@@ -3079,6 +3079,7 @@ func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Gro
 		})),
 	))
 
+	emitWireTraceHelpers(block)
 	emitSessionStructAndMethods(block)
 	emitCustomWireHandlerRegistry(ctx, block)
 
@@ -4403,6 +4404,9 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 		jen.Id("w").Qual("net/http", "ResponseWriter"),
 		jen.Id("r").Op("*").Qual("net/http", "Request"),
 	).BlockFunc(func(g *jen.Group) {
+		g.Id("__sovaSetCurrentWireTrace").Call(jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(wireTraceHeader)))
+		g.Defer().Id("__sovaClearCurrentWireTrace").Call()
+
 		g.Id("__session").Op(":=").Id("__sovaLoadSession").Call(jen.Id("r"))
 		g.Id("_").Op("=").Id("__session")
 		if needsSessionManagerFromCache(ctx) {
@@ -4479,6 +4483,9 @@ func (e *CodeEmitter) emitRawWiredHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 		jen.Id("w").Qual("net/http", "ResponseWriter"),
 		jen.Id("r").Op("*").Qual("net/http", "Request"),
 	).BlockFunc(func(g *jen.Group) {
+		g.Id("__sovaSetCurrentWireTrace").Call(jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(wireTraceHeader)))
+		g.Defer().Id("__sovaClearCurrentWireTrace").Call()
+
 		g.Id("__req").Op(":=").Op("&").Id(reqStruct).Values(jen.Dict{jen.Id(rawField): jen.Id("r")})
 		g.Id("__res").Op(":=").Op("&").Id(resStruct).Values(jen.Dict{jen.Id(rawField): jen.Id("w")})
 		if wantsSession {
@@ -4540,6 +4547,9 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 		jen.Id("w").Qual("net/http", "ResponseWriter"),
 		jen.Id("r").Op("*").Qual("net/http", "Request"),
 	).BlockFunc(func(g *jen.Group) {
+		g.Id("__sovaSetCurrentWireTrace").Call(jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(wireTraceHeader)))
+		g.Defer().Id("__sovaClearCurrentWireTrace").Call()
+
 		g.Id("__session").Op(":=").Id("__sovaLoadSession").Call(jen.Id("r"))
 		g.Id("_").Op("=").Id("__session")
 		if needsSessionManagerFromCache(ctx) {
