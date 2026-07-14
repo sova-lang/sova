@@ -17,7 +17,10 @@
     "dap"
   ],
   "activationEvents": [
+    "onDebugResolve:sova",
     "onDebugResolve:sova-frontend",
+    "onDebugResolve:sova-backend",
+    "onDebugDynamicConfigurations:sova",
     "onDebugDynamicConfigurations:sova-frontend",
     "onLanguage:sova"
   ],
@@ -49,6 +52,102 @@
       }
     ],
     "debuggers": [
+      {
+        "type": "sova",
+        "label": "Sova (frontend + backend)",
+        "program": "sova",
+        "args": [
+          "debug"
+        ],
+        "languages": [
+          "sova"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "frontend": {
+                "type": "object",
+                "description": "Frontend adapter launch args (see 'sova-frontend' debugger for the field list). Omit to skip the browser side.",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "URL the Sova dev server is serving the app at.",
+                    "default": "http://localhost:8080/"
+                  },
+                  "projectRoot": {
+                    "type": "string",
+                    "default": "${workspaceFolder}"
+                  },
+                  "sourceMap": {
+                    "type": "string"
+                  },
+                  "sidecar": {
+                    "type": "string"
+                  },
+                  "headless": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              },
+              "backend": {
+                "type": "object",
+                "description": "Backend adapter launch args passed through to dlv dap.",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": ["exec", "debug"],
+                    "default": "exec"
+                  },
+                  "program": {
+                    "type": "string",
+                    "description": "Path to the compiled Go binary (mode=exec) or source directory (mode=debug).",
+                    "default": "${workspaceFolder}/dist/output"
+                  },
+                  "stopOnEntry": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "sova",
+            "request": "launch",
+            "name": "Debug Sova (frontend + backend)",
+            "frontend": {
+              "url": "http://localhost:8080/",
+              "projectRoot": "${workspaceFolder}"
+            },
+            "backend": {
+              "mode": "exec",
+              "program": "${workspaceFolder}/dist/output"
+            }
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Sova: Debug Frontend + Backend",
+            "description": "One session covers both sides — F5 halts on Sova breakpoints anywhere in the app.",
+            "body": {
+              "type": "sova",
+              "request": "launch",
+              "name": "Debug Sova (frontend + backend)",
+              "frontend": {
+                "url": "http://localhost:8080/",
+                "projectRoot": "^\"\\${workspaceFolder}\""
+              },
+              "backend": {
+                "mode": "exec",
+                "program": "^\"\\${workspaceFolder}/dist/output\""
+              }
+            }
+          }
+        ]
+      },
       {
         "type": "sova-frontend",
         "label": "Sova Frontend (browser via CDP)",

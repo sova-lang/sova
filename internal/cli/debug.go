@@ -1,32 +1,134 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
+	"sova/internal/debug/adapter/backend"
+	"sova/internal/debug/adapter/frontend"
+	"sova/internal/debug/adapter/mux"
+	"sova/internal/debug/browser"
+	"sova/internal/debug/delve"
 	"sova/internal/debug/mapcheck"
 	"sova/internal/debug/sourcemap"
+	"sova/internal/services/pkgmgr"
 
 	"github.com/spf13/cobra"
 )
 
-// newDebugCmd is the cobra root for `sova debug`. It's the parent
-// command every debugger-related tool hangs off:
+// newDebugCmd is the cobra root for `sova debug`. Invoked without
+// a subcommand it runs the Phase 4 unified adapter — one DAP
+// server for the IDE, both frontend + backend children under it.
+// Subcommands:
 //
+//   sova debug frontend          — Phase 2: browser-only DAP adapter
+//   sova debug backend           — Phase 3: Go-side DAP adapter (dlv)
 //   sova debug verify-sourcemap  — Phase 0.1 diagnostic
-//   sova debug frontend          — (planned, Phase 2)
-//   sova debug backend           — (planned, Phase 3)
-//   sova debug                   — (planned, Phase 4, unified)
-//
-// Runnable subcommands are added progressively as they're built.
-// The parent by itself just prints help.
 func newDebugCmd() *cobra.Command {
+	var (
+		projectRoot string
+		outputDir   string
+		dlvBinary   string
+		autoInstall bool
+		browserBin  string
+		headed      bool
+	)
+
 	cmd := &cobra.Command{
 		Use:   "debug",
-		Short: "Sova debugger toolchain (work in progress; see PLAN-debugger.md)",
-		Long:  "Debugger toolchain root. Individual subcommands become available as phases from PLAN-debugger.md land on main.",
+		Short: "Unified DAP adapter — one debug session across frontend + backend",
+		Long: `Runs the frontend + backend DAP adapters in-process and
+multiplexes them into a single DAP surface on stdio. Point your
+IDE at ` + "`sova debug`" + ` and hit F5 — one debug session sees Sova
+breakpoints, Sova stack frames, and Sova values on both sides
+at once.
+
+Launch args:
+  {
+    "frontend": { "url": "http://localhost:8080/", ... },
+    "backend":  { "mode": "exec", "program": "./dist/output", ... }
+  }
+
+Individual sides remain available as subcommands (` + "`sova debug frontend`" + `
+/ ` + "`sova debug backend`" + `) for IDEs / harnesses that want to open a
+single-side session.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer cancel()
+
+			log := func(format string, args ...any) {
+				fmt.Fprintf(os.Stderr, "sova debug: "+format+"\n", args...)
+			}
+
+			frontendFactory := func(cctx context.Context, r io.Reader, w io.Writer) error {
+				return frontend.Run(cctx, frontend.Options{
+					Reader: r,
+					Writer: w,
+					NewBrowser: func(headlessFromArgs bool) browser.Browser {
+						headless := !headed
+						if !cmd.Flags().Changed("headed") {
+							headless = headlessFromArgs
+						}
+
+						return browser.NewRod(browser.Options{Headless: headless, BinaryPath: browserBin})
+					},
+					Logger: func(f string, a ...any) { log("frontend: "+f, a...) },
+				})
+			}
+
+			backendFactory := func(cctx context.Context, r io.Reader, w io.Writer) error {
+				mapper, err := loadBackendMapper(projectRoot, outputDir)
+				if err != nil {
+					log("%v — backend running as pure proxy", err)
+				}
+
+				sovaHome, err := pkgmgr.SovaHome()
+				if err != nil {
+					return err
+				}
+
+				resolvedDlv, err := delve.EnsureBinary(cctx, sovaHome, dlvBinary, autoInstall, os.Stderr)
+				if err != nil {
+					return err
+				}
+
+				client, err := delve.Spawn(cctx, delve.Options{Binary: resolvedDlv, Log: os.Stderr})
+				if err != nil {
+					return err
+				}
+
+				defer client.Close()
+
+				return backend.Run(cctx, backend.Options{
+					Reader: r,
+					Writer: w,
+					Delve:  client,
+					Mapper: mapper,
+					Logger: func(f string, a ...any) { log("backend: "+f, a...) },
+				})
+			}
+
+			return mux.Run(ctx, mux.Options{
+				Reader:   os.Stdin,
+				Writer:   os.Stdout,
+				Frontend: frontendFactory,
+				Backend:  backendFactory,
+				Logger:   log,
+			})
+		},
 	}
+
+	cmd.Flags().StringVar(&projectRoot, "project", "", "Sova project root (default: current working directory)")
+	cmd.Flags().StringVar(&outputDir, "output-dir", ".output", "output directory containing output.go + output.go.sova-debug.json, relative to --project")
+	cmd.Flags().StringVar(&dlvBinary, "dlv", "", "path to dlv binary (default: PATH or $SOVA_HOME/tools)")
+	cmd.Flags().BoolVar(&autoInstall, "auto-install-dlv", false, "auto-install a pinned Delve into $SOVA_HOME/tools when no dlv is available")
+	cmd.Flags().StringVar(&browserBin, "browser", "", "path to a Chromium/Chrome binary (default: auto-detected)")
+	cmd.Flags().BoolVar(&headed, "headed", false, "spawn Chromium with a visible window (default: headless)")
 
 	cmd.AddCommand(newDebugVerifySourceMapCmd())
 	cmd.AddCommand(newDebugFrontendCmd())

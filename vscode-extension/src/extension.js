@@ -1,7 +1,7 @@
 const vscode = require('vscode');
 
 function activate(context) {
-    const provider = {
+    const frontendProvider = {
         resolveDebugConfiguration(folder, config) {
             if (!config.type && !config.request && !config.name) {
                 const editor = vscode.window.activeTextEditor;
@@ -16,7 +16,7 @@ function activate(context) {
 
             if (!config.url) {
                 return vscode.window
-                    .showInformationMessage('Sova launch: "url" is required.')
+                    .showInformationMessage('Sova frontend launch: "url" is required.')
                     .then(() => undefined);
             }
 
@@ -32,8 +32,31 @@ function activate(context) {
         },
     };
 
+    const unifiedProvider = {
+        resolveDebugConfiguration(folder, config) {
+            if (folder) {
+                if (config.frontend && !config.frontend.projectRoot) {
+                    config.frontend.projectRoot = folder.uri.fsPath;
+                }
+
+                if (!config.cwd) {
+                    config.cwd = folder.uri.fsPath;
+                }
+            }
+
+            if (!config.frontend && !config.backend) {
+                return vscode.window
+                    .showInformationMessage('Sova launch: at least one of "frontend" or "backend" is required.')
+                    .then(() => undefined);
+            }
+
+            return config;
+        },
+    };
+
     context.subscriptions.push(
-        vscode.debug.registerDebugConfigurationProvider('sova-frontend', provider),
+        vscode.debug.registerDebugConfigurationProvider('sova-frontend', frontendProvider),
+        vscode.debug.registerDebugConfigurationProvider('sova', unifiedProvider),
     );
 }
 

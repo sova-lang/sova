@@ -337,7 +337,30 @@ Full round-trip: breakpoint in `characters.sova:70`, hit via `curl POST`, walk t
 
 Deliverable: **symmetry with Phase 2 — same DAP UX on the backend.**
 
-### Phase 4 — Unified `sova debug` (~1 week)
+### Phase 4 — Unified `sova debug` (~1 week) — DONE
+
+Delivered on the `debugger` branch across three milestones (M-A mux skeleton, M-B thread-scoped routing + setBreakpoints union, M-C CLI + extension). Usage:
+
+```bash
+sova dev                                     # in one terminal
+# IDE launch config uses the sova debugger type:
+{
+  "type": "sova",
+  "request": "launch",
+  "frontend": { "url": "http://localhost:8080/" },
+  "backend":  { "mode": "exec", "program": "./dist/output" }
+}
+```
+
+One F5, both sides debuggable in the same IDE window. Threads visible as `frontend: Frontend` (id 1) and `backend: goroutine N` (id N + 10000 to avoid collisions). setBreakpoints in any `.sova` file broadcasts to both children; the child that claims the source places the BP. Thread-scoped requests (`continue`, `next`, `stepIn`, `stepOut`, `pause`, `stackTrace`) route by threadId — anything ≥ `BackendThreadOffset` (10000) goes to backend with the offset subtracted.
+
+Package layout:
+
+- `internal/debug/adapter/mux/mux.go` — the multiplexer. Reads DAP off IDE stdio, spawns both child adapters as goroutines with io.Pipe stdios, dispatches every frame, handles the four merge-both requests (initialize/launch/threads/disconnect) and per-threadId routing.
+- `internal/cli/debug.go` — bare `sova debug` invocation now runs the unified adapter; `sova debug frontend` and `sova debug backend` still exist as single-side entry points.
+- `vscode-extension/` — adds a `sova` debugger type with launch config wrapping `frontend` + `backend` sub-objects.
+
+
 
 `sova debug` (no `frontend`/`backend` suffix) is the entry point most users touch.
 
