@@ -212,8 +212,12 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 
 func (a *adapter) handleInitialize(req *dap.Request) error {
 	caps := dap.Capabilities{
-		SupportsConfigurationDoneRequest: true,
-		SupportsTerminateRequest:         true,
+		SupportsConfigurationDoneRequest:  true,
+		SupportsTerminateRequest:          true,
+		SupportsEvaluateForHovers:         true,
+		SupportsConditionalBreakpoints:    true,
+		SupportsHitConditionalBreakpoints: false,
+		SupportsClipboardContext:          true,
 	}
 
 	if err := a.respondOK(req, caps); err != nil {
@@ -654,7 +658,13 @@ func (a *adapter) handleEvaluate(ctx context.Context, req *dap.Request) error {
 		}
 	}
 
+	silent := args.Context == "hover"
+
 	if strings.TrimSpace(args.Expression) == "" {
+		if silent {
+			return a.respondOK(req, dap.EvaluateResponseBody{})
+		}
+
 		return a.respondError(req, "emptyExpression", "evaluate needs a non-empty expression")
 	}
 
@@ -674,6 +684,10 @@ func (a *adapter) handleEvaluate(ctx context.Context, req *dap.Request) error {
 	a.pausedMu.Unlock()
 
 	if frame == nil || frame.cdpCallFrameID == "" {
+		if silent {
+			return a.respondOK(req, dap.EvaluateResponseBody{})
+		}
+
 		return a.respondError(req, "noFrame", "evaluate requires a paused frame")
 	}
 
@@ -681,6 +695,10 @@ func (a *adapter) handleEvaluate(ctx context.Context, req *dap.Request) error {
 
 	ro, err := a.browser.EvaluateOnCallFrame(ctx, frame.cdpCallFrameID, js)
 	if err != nil {
+		if silent {
+			return a.respondOK(req, dap.EvaluateResponseBody{})
+		}
+
 		return a.respondError(req, "evaluateFailed", err.Error())
 	}
 
