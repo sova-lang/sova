@@ -92,8 +92,17 @@ func TestSkeletonHappyPath(t *testing.T) {
 		t.Fatal("adapter did not shut down after disconnect")
 	}
 
-	if got, want := fake.Events, []string{"launch", "navigate:http://localhost:1234", "enableDebugger", "close"}; !stringSliceEqual(got, want) {
-		t.Errorf("browser call sequence: got %v want %v", got, want)
+	got := fake.Events
+	wantPrefix := []string{"launch", "navigate:http://localhost:1234", "enableDebugger", "addBinding:__sovaDebugReactiveBinding"}
+	for i, w := range wantPrefix {
+		if i >= len(got) || got[i] != w {
+			t.Errorf("browser call sequence prefix mismatch at %d: got %v want prefix %v", i, got, wantPrefix)
+			break
+		}
+	}
+
+	if got[len(got)-1] != "close" {
+		t.Errorf("browser call sequence should end with close: got %v", got)
 	}
 }
 

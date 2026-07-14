@@ -42,7 +42,19 @@ type Browser interface {
 	GetProperties(ctx context.Context, objectID string) ([]CDPProperty, error)
 
 	EvaluateOnCallFrame(ctx context.Context, callFrameID, expression string) (*CDPRemoteObject, error)
+
+	EvaluateGlobal(ctx context.Context, expression string) (*CDPRemoteObject, error)
+
+	AddBinding(ctx context.Context, name string) error
+
+	OnBindingCalled(fn BindingCalledHandler)
 }
+
+// BindingCalledHandler is invoked every time the browser fires
+// a Runtime.bindingCalled event for a binding Sova has
+// registered via AddBinding. Payload is the string the JS side
+// passed to the binding function.
+type BindingCalledHandler func(ctx context.Context, name string, payload string)
 
 // PausedHandler is invoked once for every Debugger.paused CDP
 // event Chrome fires. The adapter uses it to translate JS frames

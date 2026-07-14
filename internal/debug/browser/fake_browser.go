@@ -49,6 +49,15 @@ type Fake struct {
 	Evaluations map[string]*CDPRemoteObject
 	EvaluatedExprs []string
 	EvaluateErr    error
+
+	GlobalEvaluations map[string]*CDPRemoteObject
+	GlobalEvaluatedExprs []string
+	EvaluateGlobalErr    error
+
+	AddedBindings []string
+	AddBindingErr error
+
+	bindingFn BindingCalledHandler
 }
 
 // Launch records the call and returns LaunchErr. Double-launch
@@ -239,6 +248,57 @@ func (f *Fake) EvaluateOnCallFrame(ctx context.Context, callFrameID, expression 
 	}
 
 	return &CDPRemoteObject{Type: "undefined", Description: "<no eval>"}, nil
+}
+
+// EvaluateGlobal records the expression, records the call,
+// returns GlobalEvaluations[expression] when the test
+// pre-seeded a canned response.
+func (f *Fake) EvaluateGlobal(ctx context.Context, expression string) (*CDPRemoteObject, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, "evalGlobal:"+expression)
+	f.GlobalEvaluatedExprs = append(f.GlobalEvaluatedExprs, expression)
+	if f.EvaluateGlobalErr != nil {
+		return nil, f.EvaluateGlobalErr
+	}
+
+	if ro, ok := f.GlobalEvaluations[expression]; ok {
+		return ro, nil
+	}
+
+	return &CDPRemoteObject{Type: "undefined"}, nil
+}
+
+// AddBinding records the name and returns AddBindingErr.
+func (f *Fake) AddBinding(ctx context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, "addBinding:"+name)
+	f.AddedBindings = append(f.AddedBindings, name)
+	return f.AddBindingErr
+}
+
+// OnBindingCalled stores the callback.
+func (f *Fake) OnBindingCalled(fn BindingCalledHandler) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.bindingFn = fn
+}
+
+// TriggerBindingCalled invokes the registered binding
+// handler synchronously so tests can simulate a JS-side call
+// to a bound function.
+func (f *Fake) TriggerBindingCalled(ctx context.Context, name, payload string) {
+	f.mu.Lock()
+	fn := f.bindingFn
+	f.mu.Unlock()
+
+	if fn != nil {
+		fn(ctx, name, payload)
+	}
 }
 
 // Close records the call and returns CloseErr.

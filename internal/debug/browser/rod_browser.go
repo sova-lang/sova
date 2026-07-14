@@ -27,6 +27,7 @@ type rodBrowser struct {
 
 	pausedFn  PausedHandler
 	resumedFn ResumedHandler
+	bindingFn BindingCalledHandler
 	unsub     func()
 }
 
@@ -187,6 +188,7 @@ func (b *rodBrowser) subscribeEvents(page *rod.Page) {
 
 	pausedCh := make(chan *proto.DebuggerPaused)
 	resumedCh := make(chan *proto.DebuggerResumed)
+	bindingCh := make(chan *proto.RuntimeBindingCalled, 32)
 
 	pausedWait := page.EachEvent(func(e *proto.DebuggerPaused) {
 		select {
@@ -202,8 +204,16 @@ func (b *rodBrowser) subscribeEvents(page *rod.Page) {
 		}
 	})
 
+	bindingWait := page.EachEvent(func(e *proto.RuntimeBindingCalled) {
+		select {
+		case bindingCh <- e:
+		default:
+		}
+	})
+
 	go pausedWait()
 	go resumedWait()
+	go bindingWait()
 
 	go func() {
 		for ev := range pausedCh {
@@ -288,8 +298,21 @@ func (b *rodBrowser) subscribeEvents(page *rod.Page) {
 		}
 	}()
 
+	go func() {
+		for ev := range bindingCh {
+			b.mu.Lock()
+			fn := b.bindingFn
+			b.mu.Unlock()
+
+			if fn != nil {
+				fn(context.Background(), ev.Name, ev.Payload)
+			}
+		}
+	}()
+
 	b.mu.Lock()
 	b.unsub = func() {
+		close(bindingCh)
 		close(pausedCh)
 		close(resumedCh)
 	}
@@ -380,6 +403,54 @@ func convertRemoteObject(ro *proto.RuntimeRemoteObject) *CDPRemoteObject {
 	}
 
 	return out
+}
+
+func (b *rodBrowser) EvaluateGlobal(ctx context.Context, expression string) (*CDPRemoteObject, error) {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return nil, errors.New("browser: not navigated")
+	}
+
+	res, err := (&proto.RuntimeEvaluate{
+		Expression:    expression,
+		ReturnByValue: false,
+	}).Call(page)
+	if err != nil {
+		return nil, err
+	}
+
+	if res.ExceptionDetails != nil {
+		msg := res.ExceptionDetails.Text
+		if res.ExceptionDetails.Exception != nil && res.ExceptionDetails.Exception.Description != "" {
+			msg = res.ExceptionDetails.Exception.Description
+		}
+
+		return nil, errors.New(msg)
+	}
+
+	return convertRemoteObject(res.Result), nil
+}
+
+func (b *rodBrowser) AddBinding(ctx context.Context, name string) error {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return errors.New("browser: not navigated")
+	}
+
+	return (&proto.RuntimeAddBinding{Name: name}).Call(page)
+}
+
+func (b *rodBrowser) OnBindingCalled(fn BindingCalledHandler) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.bindingFn = fn
 }
 
 func (b *rodBrowser) EvaluateOnCallFrame(ctx context.Context, callFrameID, expression string) (*CDPRemoteObject, error) {

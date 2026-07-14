@@ -259,13 +259,89 @@ func (a *adapter) handleLaunch(ctx context.Context, req *dap.Request) error {
 
 	a.browser.OnPaused(a.onPaused)
 	a.browser.OnResumed(a.onResumed)
+	a.browser.OnBindingCalled(a.onReactiveBinding)
 
 	if err := a.browser.EnableDebugger(ctx); err != nil {
 		a.log("frontend: Debugger.enable failed: %v", err)
 	}
 
+	if err := a.installReactiveHook(ctx); err != nil {
+		a.log("frontend: reactive hook install: %v", err)
+	}
+
 	a.launched = true
 	return a.respondOK(req, nil)
+}
+
+// reactiveBindingName is the CDP Runtime binding we register
+// so the compiler-emitted setter hook has somewhere to fire.
+const reactiveBindingName = "__sovaDebugReactiveBinding"
+
+// installReactiveHook plants the JS-side glue that turns every
+// reactive-field write into a debugger observation. Two steps:
+//
+//  1. Registering a CDP binding named __sovaDebugReactiveBinding
+//     via Runtime.addBinding — this gives the browser a global
+//     function of that name that, when called with a string arg,
+//     fires a Runtime.bindingCalled event our adapter subscribes
+//     to via OnBindingCalled.
+//  2. Installing globalThis.__sovaDebugReactiveChange — the hook
+//     the compiler-generated setter calls (see the JS emit in
+//     internal/codegen/javascript/emitter_stmts.go). It
+//     JSON-serialises the change and pipes it through the CDP
+//     binding so we don't lose values across the JS <-> Go
+//     boundary.
+//
+// If either half fails, reactive-observation quietly degrades to
+// off — the rest of the debugger keeps working.
+func (a *adapter) installReactiveHook(ctx context.Context) error {
+	if err := a.browser.AddBinding(ctx, reactiveBindingName); err != nil {
+		return fmt.Errorf("addBinding %s: %w", reactiveBindingName, err)
+	}
+
+	js := `
+(function() {
+    var send = globalThis.` + reactiveBindingName + `;
+    if (typeof send !== 'function') return;
+    globalThis.__sovaDebugReactiveChange = function(owner, field, oldVal, newVal) {
+        try {
+            send(JSON.stringify({
+                owner: String(owner),
+                field: String(field),
+                oldVal: (typeof oldVal === 'object' && oldVal !== null) ? Object.prototype.toString.call(oldVal) : oldVal,
+                newVal: (typeof newVal === 'object' && newVal !== null) ? Object.prototype.toString.call(newVal) : newVal,
+            }));
+        } catch (_) {}
+    };
+})();`
+
+	if _, err := a.browser.EvaluateGlobal(ctx, js); err != nil {
+		return fmt.Errorf("install global hook: %w", err)
+	}
+
+	return nil
+}
+
+// onReactiveBinding is invoked once per Runtime.bindingCalled
+// event whose name is reactiveBindingName. Decodes the JSON
+// payload into a DAP event body and pushes 'sova-reactive-change'
+// to the IDE. Non-matching bindings pass through silently.
+func (a *adapter) onReactiveBinding(ctx context.Context, name, payload string) {
+	if name != reactiveBindingName {
+		return
+	}
+
+	var body map[string]any
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		a.log("frontend: bad reactive payload: %v", err)
+		return
+	}
+
+	body["side"] = "frontend"
+
+	if err := a.sendEvent("sova-reactive-change", body); err != nil {
+		a.log("frontend: send sova-reactive-change: %v", err)
+	}
 }
 
 func (a *adapter) onPaused(ctx context.Context, ev browser.PausedEvent) {
