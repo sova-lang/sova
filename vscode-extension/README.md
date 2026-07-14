@@ -77,6 +77,23 @@ Fields accepted by the `sova` (unified) launch config:
 The individual `sova-frontend` config accepts the same `frontend.*`
 fields directly at the top level (no `frontend:` wrapper).
 
+## Reactive Fields view
+
+An activity-bar container `Sova` (debugger icon) opens a webview
+that surfaces the debugger's reactive-field surface for the
+active session:
+
+- **Reactive fields** — full catalogue pulled via the
+  `sovaReactiveFields` custom DAP request when the session
+  starts. Refresh button re-queries on demand.
+- **Live changes** — every `sova-reactive-change` DAP event
+  fired by the frontend adapter appends here, newest first
+  (capped at 200). Each entry shows `[side] Owner.field`,
+  the old-to-new value transition, and the timestamp.
+
+The view auto-clears between sessions so you never see stale
+state from a previous debug run.
+
 ## Threads in the IDE
 
 - `frontend: Frontend` — the browser's synthetic single thread.

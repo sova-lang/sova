@@ -22,7 +22,8 @@
     "onDebugResolve:sova-backend",
     "onDebugDynamicConfigurations:sova",
     "onDebugDynamicConfigurations:sova-frontend",
-    "onLanguage:sova"
+    "onLanguage:sova",
+    "onView:sova.reactivePanel"
   ],
   "main": "./src/extension.js",
   "contributes": {
@@ -51,6 +52,25 @@
         "language": "sova"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sova-debug",
+          "title": "Sova",
+          "icon": "$(debug-alt)"
+        }
+      ]
+    },
+    "views": {
+      "sova-debug": [
+        {
+          "type": "webview",
+          "id": "sova.reactivePanel",
+          "name": "Reactive Fields",
+          "when": "true"
+        }
+      ]
+    },
     "debuggers": [
       {
         "type": "sova",
