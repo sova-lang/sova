@@ -133,6 +133,7 @@ single-side session.`,
 	cmd.AddCommand(newDebugVerifySourceMapCmd())
 	cmd.AddCommand(newDebugFrontendCmd())
 	cmd.AddCommand(newDebugBackendCmd())
+	cmd.AddCommand(newDebugReplCmd())
 	return cmd
 }
 
