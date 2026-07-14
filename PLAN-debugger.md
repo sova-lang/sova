@@ -271,7 +271,29 @@ Ship as `sova.vsix`.
 
 Deliverable: **F5 in VS Code on a Sova project opens Chrome, breakpoint-hits show Sova code, watches show typed Sova values.**
 
-### Phase 3 — DAP backend adapter (~2 weeks)
+### Phase 3 — DAP backend adapter (~2 weeks) — DONE
+
+Delivered on the `debugger` branch across five milestones (M-A GoMapper, M-B pure-proxy skeleton, M-C translations, M-D dlv auto-install, M-E live end-to-end with real dlv). Usage:
+
+```bash
+sova build --with-debug-info
+sova debug backend           # spawns dlv dap, forwards DAP on stdio
+# or, one-time first-run:
+sova debug backend --auto-install-dlv
+```
+
+Key finding from M-E: because Phase 1's `//line` pragmas put `.sova` entries directly into DWARF, dlv sets breakpoints on Sova files natively — no source-path translation needed. The adapter therefore only translates the things dlv *can't*: mangled variable names → Sova originals (via sidecar), and Sova expressions → mangled Go names in the `evaluate` request.
+
+Wired DAP requests: `evaluate` (expression rewrite), everything else pass-through. Wired DAP responses: `variables` (name/type demangling), everything else pass-through.
+
+Package layout:
+
+- `internal/debug/mapping/go.go` — `GoMapper` implementing the shared `mapping.Mapper` interface via `//line` pragma parsing + sidecar. Satisfies the same interface as `JSMapper`, so downstream translation code is target-agnostic.
+- `internal/debug/delve` — spawns `dlv dap --listen=127.0.0.1:0`, watches stdout for the DAP banner, dials the announced port. `EnsureBinary` implements the four-way lookup ladder (explicit override / `$SOVA_HOME/tools/dlv-<PinnedVersion>` cache / PATH / auto-install via `go install`).
+- `internal/debug/adapter/backend` — DAP-to-DAP bridge; forwards frames byte-identical except for the two translation points above. Handles orderly shutdown after `disconnect`.
+- `internal/cli/debug_backend.go` — the `sova debug backend` subcommand, wires `--dlv`, `--project`, `--output-dir`, `--auto-install-dlv`.
+
+
 
 Same shape as Phase 2 but wired against Delve.
 
