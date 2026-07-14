@@ -30,6 +30,7 @@ func newDebugCmd() *cobra.Command {
 
 	cmd.AddCommand(newDebugVerifySourceMapCmd())
 	cmd.AddCommand(newDebugFrontendCmd())
+	cmd.AddCommand(newDebugBackendCmd())
 	return cmd
 }
 
