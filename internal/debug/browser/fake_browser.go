@@ -36,7 +36,11 @@ type Fake struct {
 	pausedFn  PausedHandler
 	resumedFn ResumedHandler
 
-	ResumeErr error
+	ResumeErr   error
+	PauseErr    error
+	StepOverErr error
+	StepIntoErr error
+	StepOutErr  error
 
 	Properties map[string][]CDPProperty
 
@@ -137,6 +141,34 @@ func (f *Fake) Resume(ctx context.Context) error {
 
 	f.Events = append(f.Events, "resume")
 	return f.ResumeErr
+}
+
+// Pause records the call and returns PauseErr.
+func (f *Fake) Pause(ctx context.Context) error {
+	return f.recordSimple("pause", f.PauseErr)
+}
+
+// StepOver records the call and returns StepOverErr.
+func (f *Fake) StepOver(ctx context.Context) error {
+	return f.recordSimple("stepOver", f.StepOverErr)
+}
+
+// StepInto records the call and returns StepIntoErr.
+func (f *Fake) StepInto(ctx context.Context) error {
+	return f.recordSimple("stepInto", f.StepIntoErr)
+}
+
+// StepOut records the call and returns StepOutErr.
+func (f *Fake) StepOut(ctx context.Context) error {
+	return f.recordSimple("stepOut", f.StepOutErr)
+}
+
+func (f *Fake) recordSimple(event string, err error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.Events = append(f.Events, event)
+	return err
 }
 
 // TriggerPaused invokes the registered paused handler

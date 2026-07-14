@@ -103,7 +103,55 @@ func (b *rodBrowser) Resume(ctx context.Context) error {
 		return errors.New("browser: not navigated")
 	}
 
-	return proto.DebuggerResume{}.Call(page)
+	return (&proto.DebuggerResume{}).Call(page)
+}
+
+func (b *rodBrowser) Pause(ctx context.Context) error {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return errors.New("browser: not navigated")
+	}
+
+	return (&proto.DebuggerPause{}).Call(page)
+}
+
+func (b *rodBrowser) StepOver(ctx context.Context) error {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return errors.New("browser: not navigated")
+	}
+
+	return (&proto.DebuggerStepOver{}).Call(page)
+}
+
+func (b *rodBrowser) StepInto(ctx context.Context) error {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return errors.New("browser: not navigated")
+	}
+
+	return (&proto.DebuggerStepInto{}).Call(page)
+}
+
+func (b *rodBrowser) StepOut(ctx context.Context) error {
+	b.mu.Lock()
+	page := b.page
+	b.mu.Unlock()
+
+	if page == nil {
+		return errors.New("browser: not navigated")
+	}
+
+	return (&proto.DebuggerStepOut{}).Call(page)
 }
 
 func (b *rodBrowser) EnableDebugger(ctx context.Context) error {

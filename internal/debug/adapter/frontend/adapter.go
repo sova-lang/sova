@@ -180,6 +180,14 @@ func (a *adapter) dispatch(ctx context.Context, req *dap.Request) (bool, error) 
 		return false, a.handleVariables(ctx, req)
 	case "continue":
 		return false, a.handleContinue(ctx, req)
+	case "next":
+		return false, a.handleStep(ctx, req, a.opts.Browser.StepOver)
+	case "stepIn":
+		return false, a.handleStep(ctx, req, a.opts.Browser.StepInto)
+	case "stepOut":
+		return false, a.handleStep(ctx, req, a.opts.Browser.StepOut)
+	case "pause":
+		return false, a.handlePause(ctx, req)
 	case "threads":
 		return false, a.handleThreads(req)
 	case "disconnect":
@@ -386,6 +394,36 @@ func (a *adapter) handleContinue(ctx context.Context, req *dap.Request) error {
 	a.resetVarRefs()
 
 	return a.respondOK(req, dap.ContinueResponseBody{AllThreadsContinued: true})
+}
+
+func (a *adapter) handleStep(ctx context.Context, req *dap.Request, cdpStep func(context.Context) error) error {
+	if !a.launched {
+		return a.respondError(req, "notLaunched", "step requested before launch")
+	}
+
+	if err := cdpStep(ctx); err != nil {
+		return a.respondError(req, "stepFailed", err.Error())
+	}
+
+	a.pausedMu.Lock()
+	a.pausedFrames = nil
+	a.pausedMu.Unlock()
+
+	a.resetVarRefs()
+
+	return a.respondOK(req, nil)
+}
+
+func (a *adapter) handlePause(ctx context.Context, req *dap.Request) error {
+	if !a.launched {
+		return a.respondError(req, "notLaunched", "pause requested before launch")
+	}
+
+	if err := a.opts.Browser.Pause(ctx); err != nil {
+		return a.respondError(req, "pauseFailed", err.Error())
+	}
+
+	return a.respondOK(req, nil)
 }
 
 func (a *adapter) loadSourceMap(args dap.LaunchArguments) error {

@@ -31,6 +31,14 @@ type Browser interface {
 
 	Resume(ctx context.Context) error
 
+	Pause(ctx context.Context) error
+
+	StepOver(ctx context.Context) error
+
+	StepInto(ctx context.Context) error
+
+	StepOut(ctx context.Context) error
+
 	GetProperties(ctx context.Context, objectID string) ([]CDPProperty, error)
 }
 
