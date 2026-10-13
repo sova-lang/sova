@@ -48,10 +48,11 @@ func (s *Server) publishParseDiagnostics(ctx context.Context, snap *Snapshot, u 
 
 	c := compiler.New()
 	c.AddSource(path, text)
+	mapper := NewMapper(text)
 	var items []protocol.Diagnostic
 	for _, d := range c.Diag.Diagnostics() {
 		if d.Level == diag.LevelError && d.S.File != "" {
-			items = append(items, toLSPDiagnostic(d))
+			items = append(items, toLSPDiagnostic(mapper, d))
 		}
 	}
 
@@ -102,7 +103,7 @@ func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
 	}
 
 	c, _, _ := snap.Compile(s.compileSnapshot)
-	byURI := s.bucketDiagnosticsByURI(root, diags)
+	byURI := s.bucketDiagnosticsByURI(c, root, diags)
 	for u := range snap.overlays {
 		if _, ok := byURI[u]; !ok {
 			byURI[u] = nil
@@ -199,6 +200,7 @@ func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerConte
 
 	defer func() {
 		if r := recover(); r != nil {
+			installMapperCache(c)
 			retCtx = c
 			retDiags = c.Diag.Diagnostics()
 			retErr = nil
@@ -222,6 +224,8 @@ func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerConte
 	if err := c.Interrupted(); err != nil {
 		return nil, nil, err
 	}
+
+	installMapperCache(c)
 
 	return c, c.Diag.Diagnostics(), nil
 }
@@ -311,7 +315,8 @@ func walkSovaTree(root string, out map[string]string, skipHidden bool) {
 	})
 }
 
-func (s *Server) bucketDiagnosticsByURI(root string, items []diag.Diagnostic) map[uri.URI][]protocol.Diagnostic {
+func (s *Server) bucketDiagnosticsByURI(c *compiler.CompilerContext, root string, items []diag.Diagnostic) map[uri.URI][]protocol.Diagnostic {
+	mappers := mappersOf(c)
 	out := map[uri.URI][]protocol.Diagnostic{}
 
 	for _, d := range items {
@@ -325,36 +330,22 @@ func (s *Server) bucketDiagnosticsByURI(root string, items []diag.Diagnostic) ma
 		}
 
 		u := pathToURI(path)
-		out[u] = append(out[u], toLSPDiagnostic(d))
+		out[u] = append(out[u], toLSPDiagnostic(mappers.forFile(d.S.File), d))
 	}
 
 	return out
 }
 
-func toLSPDiagnostic(d diag.Diagnostic) protocol.Diagnostic {
-	startLn := uint32(0)
-	startCol := uint32(0)
-	endLn := uint32(0)
-	endCol := uint32(0)
-	if d.S.StartLn > 0 {
-		startLn = uint32(d.S.StartLn - 1)
+func toLSPDiagnostic(m *Mapper, d diag.Diagnostic) protocol.Diagnostic {
+	var rng protocol.Range
+	if m != nil {
+		rng = m.SpanRange(d.S)
+	} else {
+		rng = spanToRange(d.S)
 	}
 
-	if d.S.StartCol > 0 {
-		startCol = uint32(d.S.StartCol - 1)
-	}
-
-	if d.S.EndLn > 0 {
-		endLn = uint32(d.S.EndLn - 1)
-	}
-
-	if d.S.EndCol > 0 {
-		endCol = uint32(d.S.EndCol - 1)
-	}
-
-	if endLn < startLn || (endLn == startLn && endCol <= startCol) {
-		endLn = startLn
-		endCol = startCol + 1
+	if rng.End.Line < rng.Start.Line || (rng.End.Line == rng.Start.Line && rng.End.Character <= rng.Start.Character) {
+		rng.End = protocol.Position{Line: rng.Start.Line, Character: rng.Start.Character + 1}
 	}
 
 	severity := protocol.DiagnosticSeverityError
@@ -366,10 +357,7 @@ func toLSPDiagnostic(d diag.Diagnostic) protocol.Diagnostic {
 	}
 
 	return protocol.Diagnostic{
-		Range: protocol.Range{
-			Start: protocol.Position{Line: startLn, Character: startCol},
-			End:   protocol.Position{Line: endLn, Character: endCol},
-		},
+		Range:    rng,
 		Severity: severity,
 		Code:     d.ID(),
 		Source:   "sova",

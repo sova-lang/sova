@@ -7,49 +7,11 @@ import (
 )
 
 func offsetToPosition(src string, offset int) protocol.Position {
-	if offset < 0 {
-		offset = 0
-	}
-
-	if offset > len(src) {
-		offset = len(src)
-	}
-
-	line, col := uint32(0), uint32(0)
-	for i := 0; i < offset; i++ {
-		if src[i] == '\n' {
-			line++
-			col = 0
-			continue
-		}
-
-		col++
-	}
-
-	return protocol.Position{Line: line, Character: col}
+	return NewMapper(src).OffsetPosition(offset)
 }
 
 func positionToOffset(src string, pos protocol.Position) int {
-	line, col := uint32(0), uint32(0)
-	for i := 0; i < len(src); i++ {
-		if line == pos.Line && col == pos.Character {
-			return i
-		}
-
-		if src[i] == '\n' {
-			line++
-			col = 0
-			if line > pos.Line {
-				return i
-			}
-
-			continue
-		}
-
-		col++
-	}
-
-	return len(src)
+	return NewMapper(src).PositionOffset(pos)
 }
 
 func lineColToOffset(s string, line, col uint32) int {

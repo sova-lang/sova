@@ -37,7 +37,7 @@ func (s *Server) References(ctx context.Context, params *protocol.ReferenceParam
 				continue
 			}
 
-			out = append(out, protocol.Location{URI: u, Range: spanToRange(h.span)})
+			out = append(out, protocol.Location{URI: u, Range: rangeOf(c, h.span)})
 		}
 
 		return out, nil
@@ -63,7 +63,7 @@ func (s *Server) DocumentHighlight(ctx context.Context, params *protocol.Documen
 				kind = protocol.DocumentHighlightKindWrite
 			}
 
-			out = append(out, protocol.DocumentHighlight{Range: spanToRange(h.span), Kind: kind})
+			out = append(out, protocol.DocumentHighlight{Range: rangeOf(c, h.span), Kind: kind})
 		}
 
 		return out, nil
@@ -92,11 +92,11 @@ func (s *Server) Symbols(ctx context.Context, params *protocol.WorkspaceSymbolPa
 	})
 }
 
-func collectWorkspaceSymbols(_ interface{}, snap *Snapshot, f *ir.File, query string, out *[]protocol.SymbolInformation) {
+func collectWorkspaceSymbols(c *compiler.CompilerContext, snap *Snapshot, f *ir.File, query string, out *[]protocol.SymbolInformation) {
 	for _, st := range f.Statements {
 		switch n := st.(type) {
 		case *ir.FuncDeclStmt:
-			emitWorkspaceSymbol(snap, n.Name.Name, "", protocol.SymbolKindFunction, n.Name.Span, query, out)
+			emitWorkspaceSymbol(c, snap, n.Name.Name, "", protocol.SymbolKindFunction, n.Name.Span, query, out)
 		case *ir.VarDeclStmt:
 			for _, tgt := range n.Targets {
 				if tgt.Name == nil {
@@ -108,28 +108,28 @@ func collectWorkspaceSymbols(_ interface{}, snap *Snapshot, f *ir.File, query st
 					kind = protocol.SymbolKindConstant
 				}
 
-				emitWorkspaceSymbol(snap, tgt.Name.Name, "", kind, tgt.Name.Span, query, out)
+				emitWorkspaceSymbol(c, snap, tgt.Name.Name, "", kind, tgt.Name.Span, query, out)
 			}
 
 		case *ir.TypeDeclStmt:
-			emitWorkspaceSymbol(snap, n.Name.Name, "", protocol.SymbolKindClass, n.Name.Span, query, out)
+			emitWorkspaceSymbol(c, snap, n.Name.Name, "", protocol.SymbolKindClass, n.Name.Span, query, out)
 			for _, m := range n.Methods {
 				if m.Func == nil {
 					continue
 				}
 
-				emitWorkspaceSymbol(snap, m.Func.Name.Name, n.Name.Name, protocol.SymbolKindMethod, m.Func.Name.Span, query, out)
+				emitWorkspaceSymbol(c, snap, m.Func.Name.Name, n.Name.Name, protocol.SymbolKindMethod, m.Func.Name.Span, query, out)
 			}
 
 		case *ir.EnumDeclStmt:
-			emitWorkspaceSymbol(snap, n.Name.Name, "", protocol.SymbolKindEnum, n.Name.Span, query, out)
+			emitWorkspaceSymbol(c, snap, n.Name.Name, "", protocol.SymbolKindEnum, n.Name.Span, query, out)
 		case *ir.InterfaceDeclStmt:
-			emitWorkspaceSymbol(snap, n.Name.Name, "", protocol.SymbolKindInterface, n.Name.Span, query, out)
+			emitWorkspaceSymbol(c, snap, n.Name.Name, "", protocol.SymbolKindInterface, n.Name.Span, query, out)
 		}
 	}
 }
 
-func emitWorkspaceSymbol(snap *Snapshot, name, container string, kind protocol.SymbolKind, span diag.TextSpan, query string, out *[]protocol.SymbolInformation) {
+func emitWorkspaceSymbol(c *compiler.CompilerContext, snap *Snapshot, name, container string, kind protocol.SymbolKind, span diag.TextSpan, query string, out *[]protocol.SymbolInformation) {
 	if !matchSymbolName(name, query) {
 		return
 	}
@@ -138,7 +138,7 @@ func emitWorkspaceSymbol(snap *Snapshot, name, container string, kind protocol.S
 	*out = append(*out, protocol.SymbolInformation{
 		Name:          name,
 		Kind:          kind,
-		Location:      protocol.Location{URI: u, Range: spanToRange(span)},
+		Location:      protocol.Location{URI: u, Range: rangeOf(c, span)},
 		ContainerName: container,
 	})
 }

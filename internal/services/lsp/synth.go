@@ -4,23 +4,19 @@ import (
 	"sova/internal/ir"
 	"sova/internal/passes"
 	"sova/internal/services/compiler"
-	"strings"
 
 	"go.lsp.dev/protocol"
 )
 
 func annotationAtCursor(src string, pos protocol.Position) (string, protocol.Range, bool) {
-	lines := splitLines(src)
-	if int(pos.Line) >= len(lines) {
+	m := NewMapper(src)
+	lineStart, lineEnd, ok := m.lineBounds(int(pos.Line))
+	if !ok {
 		return "", protocol.Range{}, false
 	}
 
-	line := lines[int(pos.Line)]
-	col := int(pos.Character)
-	if col > len(line) {
-		col = len(line)
-	}
-
+	line := src[lineStart:lineEnd]
+	col := m.PositionOffset(pos) - lineStart
 	for i := 0; i < len(line); i++ {
 		if line[i] != '@' {
 			continue
@@ -37,8 +33,8 @@ func annotationAtCursor(src string, pos protocol.Position) (string, protocol.Ran
 
 		if col >= i && col <= j {
 			rng := protocol.Range{
-				Start: protocol.Position{Line: pos.Line, Character: uint32(i)},
-				End:   protocol.Position{Line: pos.Line, Character: uint32(j)},
+				Start: m.OffsetPosition(lineStart + i),
+				End:   m.OffsetPosition(lineStart + j),
 			}
 
 			return line[i+1 : j], rng, true
@@ -48,15 +44,6 @@ func annotationAtCursor(src string, pos protocol.Position) (string, protocol.Ran
 	}
 
 	return "", protocol.Range{}, false
-}
-
-func splitLines(src string) []string {
-	out := strings.SplitAfter(src, "\n")
-	for i, l := range out {
-		out[i] = strings.TrimRight(l, "\n")
-	}
-
-	return out
 }
 
 func synthAnnotationHover(c *compiler.CompilerContext, name string, rng protocol.Range) *protocol.Hover {
@@ -84,7 +71,7 @@ func synthDefinitionLocation(c *compiler.CompilerContext, snap *Snapshot, name s
 		return nil
 	}
 
-	return &protocol.Location{URI: u, Range: spanToRange(span)}
+	return &protocol.Location{URI: u, Range: rangeOf(c, span)}
 }
 
 func lookupSynth(c *compiler.CompilerContext, name string) *ir.SynthDeclStmt {

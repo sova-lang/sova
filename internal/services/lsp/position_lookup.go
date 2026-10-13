@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
 	"sova/internal/diag"
@@ -45,7 +46,8 @@ func findCursorTarget(c *compiler.CompilerContext, target uri.URI, line, col uin
 		return nil
 	}
 
-	cursor := position{line: int(line) + 1, col: int(col) + 1}
+	runeCol := runeColumn(c, file, protocol.Position{Line: line, Character: col})
+	cursor := position{line: int(line) + 1, col: runeCol + 1}
 
 	t := &cursorTarget{pkg: pkg, file: file, filePath: path}
 
@@ -133,4 +135,3 @@ func lookupFileByURI(c *compiler.CompilerContext, target uri.URI) (*ir.PackageCo
 
 	return nil, nil, ""
 }
-

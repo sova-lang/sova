@@ -40,7 +40,7 @@ func (s *Server) Hover(ctx context.Context, params *protocol.HoverParams) (*prot
 			return nil, nil
 		}
 
-		rng := spanToRange(target.span)
+		rng := rangeOf(c, target.span)
 		return &protocol.Hover{
 			Contents: protocol.MarkupContent{
 				Kind:  protocol.Markdown,

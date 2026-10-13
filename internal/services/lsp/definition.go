@@ -53,7 +53,7 @@ func (s *Server) findDefinitionLocations(docURI uri.URI, pos protocol.Position, 
 			return nil, nil
 		}
 
-		return []protocol.Location{{URI: declURI, Range: spanToRange(span)}}, nil
+		return []protocol.Location{{URI: declURI, Range: rangeOf(c, span)}}, nil
 	})
 }
 

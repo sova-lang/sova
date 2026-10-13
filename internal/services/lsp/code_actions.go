@@ -57,6 +57,7 @@ func organizeImportsAction(file *ir.File, src string, docURI uri.URI) *protocol.
 		span  protocol.Range
 	}
 
+	mapper := NewMapper(src)
 	var imps []imp
 	for _, st := range file.Statements {
 		i, ok := st.(*ir.ImportStmt)
@@ -64,7 +65,7 @@ func organizeImportsAction(file *ir.File, src string, docURI uri.URI) *protocol.
 			continue
 		}
 
-		entry := imp{path: i.Path.String(), alias: i.Alias, span: spanToRange(i.Span())}
+		entry := imp{path: i.Path.String(), alias: i.Alias, span: mapper.SpanRange(i.Span())}
 
 		if i.UsingAll {
 			entry.using = " using *"

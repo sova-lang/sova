@@ -69,7 +69,7 @@ func (s *Server) IncomingCalls(ctx context.Context, params *protocol.CallHierarc
 
 					ranges := make([]protocol.Range, len(sites))
 					for i, s := range sites {
-						ranges[i] = spanToRange(s)
+						ranges[i] = rangeOf(c, s)
 					}
 
 					entry, exists := byCaller[fn.Name.Sym]
@@ -168,8 +168,8 @@ func buildCallHierarchyItem(c *compiler.CompilerContext, snap *Snapshot, symID i
 		Kind:           protocol.SymbolKindFunction,
 		Detail:         detail,
 		URI:            uri.URI(u),
-		Range:          spanToRange(span),
-		SelectionRange: spanToRange(nameSpan),
+		Range:          rangeOf(c, span),
+		SelectionRange: rangeOf(c, nameSpan),
 		Data:           map[string]interface{}{"sym": float64(symID)},
 	}
 }
@@ -472,7 +472,7 @@ func outgoingInExpr(e ir.Expr, c *compiler.CompilerContext, byCallee map[ir.SymI
 						byCallee[sym] = entry
 					}
 
-					entry.ranges = append(entry.ranges, spanToRange(calleeNameSpan(n.Callee)))
+					entry.ranges = append(entry.ranges, rangeOf(c, calleeNameSpan(n.Callee)))
 				}
 			}
 		}

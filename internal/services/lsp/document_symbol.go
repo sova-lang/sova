@@ -7,6 +7,7 @@ import (
 
 	"sova/internal/diag"
 	"sova/internal/ir"
+	"sova/internal/services/compiler"
 )
 
 func (s *Server) DocumentSymbol(ctx context.Context, params *protocol.DocumentSymbolParams) ([]interface{}, error) {
@@ -26,7 +27,7 @@ func (s *Server) DocumentSymbol(ctx context.Context, params *protocol.DocumentSy
 		return nil, nil
 	}
 
-	syms := buildDocumentSymbols(c.TypeUniverse, file)
+	syms := buildDocumentSymbols(c, file)
 	out := make([]interface{}, 0, len(syms))
 	for _, sym := range syms {
 		out = append(out, sym)
@@ -35,12 +36,13 @@ func (s *Server) DocumentSymbol(ctx context.Context, params *protocol.DocumentSy
 	return out, nil
 }
 
-func buildDocumentSymbols(tt *ir.TypeTable, f *ir.File) []protocol.DocumentSymbol {
+func buildDocumentSymbols(c *compiler.CompilerContext, f *ir.File) []protocol.DocumentSymbol {
+	tt := c.TypeUniverse
 	var out []protocol.DocumentSymbol
 	for _, st := range f.Statements {
 		switch n := st.(type) {
 		case *ir.FuncDeclStmt:
-			out = append(out, funcDocSymbol(tt, n, false))
+			out = append(out, funcDocSymbol(c, n, false))
 		case *ir.VarDeclStmt:
 			for _, tgt := range n.Targets {
 				if tgt.Name == nil {
@@ -61,8 +63,8 @@ func buildDocumentSymbols(tt *ir.TypeTable, f *ir.File) []protocol.DocumentSymbo
 					Name:           tgt.Name.Name,
 					Detail:         detail,
 					Kind:           kind,
-					Range:          spanToRange(n.Span()),
-					SelectionRange: spanToRange(tgt.Name.Span),
+					Range:          rangeOf(c, n.Span()),
+					SelectionRange: rangeOf(c, tgt.Name.Span),
 				})
 			}
 
@@ -78,8 +80,8 @@ func buildDocumentSymbols(tt *ir.TypeTable, f *ir.File) []protocol.DocumentSymbo
 					Name:           fld.Name.Name,
 					Detail:         typeStr,
 					Kind:           protocol.SymbolKindField,
-					Range:          spanToRange(fld.Span()),
-					SelectionRange: spanToRange(fld.Name.Span),
+					Range:          rangeOf(c, fld.Span()),
+					SelectionRange: rangeOf(c, fld.Name.Span),
 				})
 			}
 
@@ -88,42 +90,42 @@ func buildDocumentSymbols(tt *ir.TypeTable, f *ir.File) []protocol.DocumentSymbo
 					Name:           "new",
 					Detail:         formatFuncParams(tt, ctor.Params),
 					Kind:           protocol.SymbolKindConstructor,
-					Range:          spanToRange(ctor.Span()),
-					SelectionRange: spanToRange(ctor.Span()),
+					Range:          rangeOf(c, ctor.Span()),
+					SelectionRange: rangeOf(c, ctor.Span()),
 				})
 			}
 
 			for _, m := range n.Methods {
-				children = append(children, funcDocSymbol(tt, m.Func, true))
+				children = append(children, funcDocSymbol(c, m.Func, true))
 			}
 
 			out = append(out, protocol.DocumentSymbol{
 				Name:           n.Name.Name,
 				Kind:           protocol.SymbolKindClass,
-				Range:          spanToRange(n.Span()),
-				SelectionRange: spanToRange(n.Name.Span),
+				Range:          rangeOf(c, n.Span()),
+				SelectionRange: rangeOf(c, n.Name.Span),
 				Children:       children,
 			})
 		case *ir.EnumDeclStmt:
 			out = append(out, protocol.DocumentSymbol{
 				Name:           n.Name.Name,
 				Kind:           protocol.SymbolKindEnum,
-				Range:          spanToRange(n.Span()),
-				SelectionRange: spanToRange(n.Name.Span),
+				Range:          rangeOf(c, n.Span()),
+				SelectionRange: rangeOf(c, n.Name.Span),
 			})
 		case *ir.InterfaceDeclStmt:
 			out = append(out, protocol.DocumentSymbol{
 				Name:           n.Name.Name,
 				Kind:           protocol.SymbolKindInterface,
-				Range:          spanToRange(n.Span()),
-				SelectionRange: spanToRange(n.Name.Span),
+				Range:          rangeOf(c, n.Span()),
+				SelectionRange: rangeOf(c, n.Name.Span),
 			})
 		case *ir.TestDeclStmt:
 			out = append(out, protocol.DocumentSymbol{
 				Name:           "test \"" + n.Name + "\"",
 				Kind:           protocol.SymbolKindEvent,
-				Range:          spanToRange(n.Span()),
-				SelectionRange: spanToRange(n.Span()),
+				Range:          rangeOf(c, n.Span()),
+				SelectionRange: rangeOf(c, n.Span()),
 			})
 		}
 	}
@@ -131,7 +133,8 @@ func buildDocumentSymbols(tt *ir.TypeTable, f *ir.File) []protocol.DocumentSymbo
 	return out
 }
 
-func funcDocSymbol(tt *ir.TypeTable, fn *ir.FuncDeclStmt, isMethod bool) protocol.DocumentSymbol {
+func funcDocSymbol(c *compiler.CompilerContext, fn *ir.FuncDeclStmt, isMethod bool) protocol.DocumentSymbol {
+	tt := c.TypeUniverse
 	kind := protocol.SymbolKindFunction
 	if isMethod {
 		kind = protocol.SymbolKindMethod
@@ -141,8 +144,8 @@ func funcDocSymbol(tt *ir.TypeTable, fn *ir.FuncDeclStmt, isMethod bool) protoco
 		Name:           fn.Name.Name,
 		Detail:         formatFuncSignature(tt, fn),
 		Kind:           kind,
-		Range:          spanToRange(fn.Span()),
-		SelectionRange: spanToRange(fn.Name.Span),
+		Range:          rangeOf(c, fn.Span()),
+		SelectionRange: rangeOf(c, fn.Name.Span),
 	}
 }
 

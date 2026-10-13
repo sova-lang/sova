@@ -120,7 +120,7 @@ func checkCallForClassArgs(c *compiler.CompilerContext, call *ir.FuncCallExpr, k
 				continue
 			}
 
-			reportUnknownClassesInArg(arg, known, out)
+			reportUnknownClassesInArg(c, arg, known, out)
 		}
 
 		return
@@ -133,7 +133,7 @@ func checkCallForClassArgs(c *compiler.CompilerContext, call *ir.FuncCallExpr, k
 				continue
 			}
 
-			reportUnknownClassesInArg(arg, known, out)
+			reportUnknownClassesInArg(c, arg, known, out)
 		}
 	}
 }
@@ -174,7 +174,7 @@ func resolveTypeArgField(td *ir.TypeDeclStmt, arg ir.FuncCallArg, i int) *ir.Typ
 	return td.Fields[i]
 }
 
-func reportUnknownClassesInArg(arg ir.FuncCallArg, known map[string]struct{}, out *[]protocol.Diagnostic) {
+func reportUnknownClassesInArg(c *compiler.CompilerContext, arg ir.FuncCallArg, known map[string]struct{}, out *[]protocol.Diagnostic) {
 	lit, ok := arg.Expr.(*ir.LitString)
 	if !ok || lit.Value == "" {
 		return
@@ -190,7 +190,7 @@ func reportUnknownClassesInArg(arg ir.FuncCallArg, known map[string]struct{}, ou
 			Severity: protocol.DiagnosticSeverityWarning,
 			Source:   "sova-lsp",
 			Message:  "unknown CSS class `" + token + "` - does not appear in any project stylesheet",
-			Range:    spanToRange(litSpan),
+			Range:    rangeOf(c, litSpan),
 		})
 	}
 }

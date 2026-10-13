@@ -27,7 +27,7 @@ func (s *Server) SemanticTokensFull(ctx context.Context, params *protocol.Semant
 		return nil, nil
 	}
 
-	tokens := collectSemanticTokens(file)
+	tokens := toUTF16Tokens(mapperForHir(c, file), collectSemanticTokens(file))
 	return &protocol.SemanticTokens{Data: encodeSemanticTokens(tokens)}, nil
 }
 
@@ -69,6 +69,21 @@ func semanticTokenLegendList() []protocol.SemanticTokenTypes {
 	}
 
 	return out
+}
+
+func toUTF16Tokens(m *Mapper, tokens []semToken) []semToken {
+	if m == nil {
+		return tokens
+	}
+
+	for i, tok := range tokens {
+		start := m.runeColumnUTF16(int(tok.line), int(tok.start))
+		end := m.runeColumnUTF16(int(tok.line), int(tok.start+tok.length))
+		tokens[i].start = start
+		tokens[i].length = end - start
+	}
+
+	return tokens
 }
 
 func collectSemanticTokens(f *ir.File) []semToken {

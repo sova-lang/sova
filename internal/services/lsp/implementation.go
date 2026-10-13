@@ -95,7 +95,7 @@ func implementersOfInterface(c *compiler.CompilerContext, snap *Snapshot, ifaceT
 				continue
 			}
 
-			out = append(out, protocol.Location{URI: u, Range: spanToRange(span)})
+			out = append(out, protocol.Location{URI: u, Range: rangeOf(c, span)})
 		}
 	}
 
@@ -119,7 +119,7 @@ func methodImplementationsFor(c *compiler.CompilerContext, snap *Snapshot, iface
 				continue
 			}
 
-			out = append(out, protocol.Location{URI: u, Range: spanToRange(span)})
+			out = append(out, protocol.Location{URI: u, Range: rangeOf(c, span)})
 		}
 	}
 

@@ -17,7 +17,7 @@ func (s *Server) SignatureHelp(ctx context.Context, params *protocol.SignatureHe
 			return nil, nil
 		}
 
-		cursor := position{line: int(params.Position.Line) + 1, col: int(params.Position.Character) + 1}
+		cursor := position{line: int(params.Position.Line) + 1, col: runeColumn(c, file, params.Position) + 1}
 
 		var sym *ir.Symbol
 		var activeArg uint32

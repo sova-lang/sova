@@ -35,7 +35,7 @@ func (s *Server) CodeLens(ctx context.Context, params *protocol.CodeLensParams) 
 			lenses = append(lenses, refsCountLens(c, n.Name.Sym, n.Name.Span))
 			if n.Name.Name == "main" {
 				lenses = append(lenses, protocol.CodeLens{
-					Range: spanToRange(n.Name.Span),
+					Range: rangeOf(c, n.Name.Span),
 					Command: &protocol.Command{
 						Title:     "▶ Run",
 						Command:   "sova.runMain",
@@ -61,7 +61,7 @@ func (s *Server) CodeLens(ctx context.Context, params *protocol.CodeLensParams) 
 
 		case *ir.TestDeclStmt:
 			lenses = append(lenses, protocol.CodeLens{
-				Range: spanToRange(n.Span()),
+				Range: rangeOf(c, n.Span()),
 				Command: &protocol.Command{
 					Title:     "▶ Run test",
 					Command:   "sova.runTest",
@@ -85,7 +85,7 @@ func refsCountLens(c *compiler.CompilerContext, sym ir.SymID, span diag.TextSpan
 	}
 
 	return protocol.CodeLens{
-		Range: spanToRange(span),
+		Range: rangeOf(c, span),
 		Command: &protocol.Command{
 			Title: fmt.Sprintf("%d references", count),
 		},

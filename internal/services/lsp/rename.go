@@ -16,7 +16,7 @@ func (s *Server) PrepareRename(ctx context.Context, params *protocol.PrepareRena
 			return nil, nil
 		}
 
-		r := spanToRange(target.span)
+		r := rangeOf(c, target.span)
 		return &r, nil
 	})
 }
@@ -49,7 +49,7 @@ func (s *Server) Rename(ctx context.Context, params *protocol.RenameParams) (*pr
 			}
 
 			edits[u] = append(edits[u], protocol.TextEdit{
-				Range:   spanToRange(h.span),
+				Range:   rangeOf(c, h.span),
 				NewText: params.NewName,
 			})
 		}

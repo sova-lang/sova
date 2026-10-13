@@ -254,7 +254,7 @@ func localScopeCompletions(c *compiler.CompilerContext, file *ir.File, pos proto
 		return nil
 	}
 
-	cursor := position{line: int(pos.Line) + 1, col: int(pos.Character) + 1}
+	cursor := position{line: int(pos.Line) + 1, col: runeColumn(c, file, pos) + 1}
 
 	enc := findEnclosingFunc(file, cursor)
 	if enc == nil {

@@ -2,7 +2,6 @@ package lsp
 
 import (
 	"context"
-	"strings"
 
 	"go.lsp.dev/protocol"
 
@@ -42,7 +41,6 @@ func (s *Server) Formatting(ctx context.Context, params *protocol.DocumentFormat
 }
 
 func documentEndPosition(src string) (uint32, uint32) {
-	lines := strings.Split(src, "\n")
-	last := len(lines) - 1
-	return uint32(last), uint32(len(lines[last]))
+	end := NewMapper(src).OffsetPosition(len(src))
+	return end.Line, end.Character
 }

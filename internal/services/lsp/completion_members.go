@@ -25,7 +25,7 @@ func memberCompletions(c *compiler.CompilerContext, file *ir.File, pos protocol.
 	}
 
 	if recvText == "this" {
-		cursor := position{line: int(pos.Line) + 1, col: int(pos.Character)}
+		cursor := position{line: int(pos.Line) + 1, col: runeColumn(c, file, pos)}
 
 		if typ := findEnclosingThisType(c, file, cursor); typ != 0 {
 			return typeMemberCompletions(c, typ, consumerSide)
@@ -36,7 +36,7 @@ func memberCompletions(c *compiler.CompilerContext, file *ir.File, pos protocol.
 
 	if recvText == "()" {
 		dotLine := int(pos.Line) + 1
-		dotCol := int(pos.Character)
+		dotCol := runeColumn(c, file, pos)
 		if typ := findExprTypeEndingAt(file, dotLine, dotCol); typ != 0 {
 			return typeMemberCompletions(c, typ, consumerSide)
 		}
@@ -64,7 +64,7 @@ func memberCompletions(c *compiler.CompilerContext, file *ir.File, pos protocol.
 		}
 	}
 
-	cursor := position{line: int(pos.Line) + 1, col: int(pos.Character)}
+	cursor := position{line: int(pos.Line) + 1, col: runeColumn(c, file, pos)}
 
 	t := &cursorTarget{file: file}
 
