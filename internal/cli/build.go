@@ -180,6 +180,10 @@ func runBuild(cfg BuildConfig, targets []buildTarget, distDir string, stripDebug
 			args = append(args, "-ldflags=-s -w")
 		}
 
+		if cfg.WithDebugInfo {
+			args = append(args, "-gcflags=all=-N -l")
+		}
+
 		args = append(args, "-o", outPath, ".")
 		cmd := exec.Command("go", args...)
 		cmd.Dir = cfg.OutputDir
