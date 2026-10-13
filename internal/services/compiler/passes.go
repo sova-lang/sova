@@ -15,6 +15,7 @@ func buildPassManager() *passes.PassManager {
 	pm.Register(&passes.PassInferTypes{})
 	pm.Register(&passes.PassAnalyzeWire{})
 	pm.Register(&passes.PassAnalyzeExterns{})
+	pm.Register(&passes.PassCheckSides{})
 	pm.Register(&passes.PassAggregateExternModules{})
 	pm.Register(&passes.PassAnalyzeSharedMembers{})
 	pm.Register(&passes.PassAnalyzeComposables{})
@@ -46,6 +47,7 @@ func TestPipeline() []string {
 		"analyze_wire",
 		"infer_types",
 		"analyze_externs",
+		"check_sides",
 		"aggregate_extern_modules",
 		"analyze_shared_members",
 		"analyze_composables",
@@ -85,6 +87,7 @@ func compilerPipeline() []string {
 		"analyze_wire",
 		"infer_types",
 		"analyze_externs",
+		"check_sides",
 		"aggregate_extern_modules",
 		"analyze_shared_members",
 		"analyze_composables",
@@ -115,6 +118,7 @@ func checkPipeline() []string {
 		"analyze_wire",
 		"infer_types",
 		"analyze_externs",
+		"check_sides",
 		"aggregate_extern_modules",
 		"analyze_shared_members",
 		"analyze_composables",
