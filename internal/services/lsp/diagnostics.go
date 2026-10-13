@@ -92,7 +92,18 @@ func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
 		return
 	}
 
-	_, diags, err := snap.Compile(s.compileSnapshot)
+	var progress *progressReporter
+	if s.workspaceLoaded.CompareAndSwap(false, true) {
+		progress = s.beginProgress(ctx, "Sova: loading workspace")
+	}
+
+	loaded, diags, err := snap.Compile(s.compileSnapshot)
+	if loaded != nil {
+		progress.end(ctx, fmt.Sprintf("%d packages", len(loaded.Packages)))
+	} else {
+		progress.end(ctx, "")
+	}
+
 	if err != nil {
 		if snap.Context().Err() == nil {
 			s.logger.Warn("compile snapshot failed", zap.Error(err))

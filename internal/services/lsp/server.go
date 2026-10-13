@@ -39,6 +39,7 @@ type Server struct {
 	config     *settingsStore
 
 	pullDiagnostics   atomic.Bool
+	workspaceLoaded   atomic.Bool
 	diagnosticRefresh atomic.Bool
 
 	tokenResults   tokenResultCache
