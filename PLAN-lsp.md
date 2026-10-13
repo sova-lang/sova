@@ -48,28 +48,34 @@ Open:
 - An on-disk cache is no longer needed for generated deps (7 MB parses in under half a second).
 - `GOGC=400` only gains ~10%; not applied.
 
-## Phase C - Correctness and indexes
+## Phase C - Correctness and indexes - DONE (branch `lsp`)
 
-- Reference index per package (`cache/xrefs`); references, rename, code lens counts and call hierarchy stop walking the whole IR per request. Move code lens counts to `codeLens/resolve`.
-- Safe rename (`golang/rename_check.go`): conflict and shadowing checks, refuse stdlib/deps symbols, `documentChanges` with versions. `canRenameSymbol` currently always returns true.
-- Code actions keyed on diagnostic codes instead of message text (`golang/codeaction.go`, `golang/fix.go`).
-- Completion rewrite (`golang/completion/`): expected-type ranking, fuzzy matching, snippets, `completionItem/resolve`, auto-import.
+- **Cross-reference index** (`xref.go`). One reflection walk per snapshot (lazy, ~10 ms on howtobeahelper) collects every `NameRef`, resolved field/method chains (`FieldAccessExpr`, `FieldAssignmentStmt`) and named `TypeRef`s, with declaration and write flags. References, highlight, rename, code lens, type hierarchy and semantic tokens use it. It finds strictly more than the old hand-written walker (verified on three real projects) and fixed its wrong "assignment is a declaration" flags.
+- **Safe rename** (`rename.go`). Refuses std/dependency symbols and invalid identifiers (lexer-checked), applies the edits to a probe snapshot, recompiles and rejects the rename if it introduces errors or changes any binding (shadowing, conflicts). `documentChanges` with versions when the client supports it.
+- **Code actions by diagnostic code** (`quickfix.go`, `unused.go`). Unused locals and imports are reported as faded hints with fixes (remove when side-effect free, otherwise `let _ =`); `Undeclared symbol` on a package qualifier offers `import "std/x"`.
+- **Completion** (`completion_rank.go`). Expected-type ranking (call arguments, `return`), call snippets with parameter placeholders, statement snippets, std packages with auto-import.
+- **Compiler**: cascading type errors on `<unresolved>` operands are suppressed while a root error exists, identical diagnostics are deduplicated, unresolved call arguments no longer report "missing required argument".
 
-## Phase D - Protocol and features
+## Phase D - Protocol and features - DONE (branch `lsp`)
 
-- Move to LSP 3.17 types (generated from the metaModel like `protocol/generate`, or vendored). Unlocks inlay hints, type hierarchy, pull diagnostics.
-- Inlay hints for inferred types and parameter names (`golang/inlay_hint.go`), type hierarchy, selection range, document links, range formatting, semantic token modifiers + delta, `workspace/didChangeWatchedFiles`, `workspace/configuration` (`settings/settings.go`), progress reporting.
+- **LSP 3.17 extension layer** (`protocol_ext.go`). go.lsp.dev/protocol v0.12 lacks the 3.17 methods, so the dispatcher routes them to typed handlers and adds their capabilities to the `initialize` result: inlay hints (inferred `let` types, parameter names for literal arguments), selection range, type hierarchy.
+- **Settings** (`settings.go`). `workspace/configuration` pull plus `didChangeConfiguration` push for `sova.inlayHints.*`, `sova.codeLens.*`, `sova.diagnostics.unused` and `sova.diagnostics.delay`; contributed by the VS Code extension.
+- `workspace/didChangeWatchedFiles`, range formatting, minimal formatting edits (line diff instead of whole-document replace), semantic token modifiers (`declaration`, `readonly`, `defaultLibrary`, `frontend`, `backend`).
 
-## Sova-specific
+## Sova-specific - DONE (branch `lsp`)
 
-- Hover shows the declaring side and wire metadata (transport, path, auth).
-- Go-to-definition / references across the wire boundary; call hierarchy across sides.
-- Code lens on wired functions (`GET /users/:id - authz: admin`, open generated Go/JS).
-- Quick fixes for side violations (`ErrImportSideMismatch`, `ErrExternTypeWrongSide`, `ErrSessionOutsideWired`).
-- Semantic token modifiers per side.
+- Hover on wired functions shows side, endpoint (`POST /api/app/load-name/:id`), transport and access rules.
+- Code lens on wired functions: endpoint plus the number of callers on the other side.
+- Semantic token modifiers per declaring side.
+
+## Open
+
+- **Cross-side calls without `wire`.** A frontend file calling a plain backend function gets no diagnostic today. A compiler check (plus a "make it `wire`" quick fix) needs a language decision first.
+- Semantic tokens delta, pull diagnostics, `completionItem/resolve`, progress reporting, extract-to-function.
+- Warm checks on larger projects (~28 ms) are dominated by rebuilding HIR and the passes; see Phase B.
+- The VS Code extension changes are type-checked and bundled but not yet exercised in a running editor.
 
 ## Findings from the marker tests
 
-- Cascading errors: an undeclared callee also reports `Type mismatch: expected function, got <unresolved>`; an undeclared argument also reports `missing required argument`. gopls suppresses errors whose operands are already invalid.
-- The compiler reports `Undeclared symbol` twice for the same reference (masked by the LSP dedupe, still visible in `sova build`).
+- Cascading errors and duplicate `Undeclared symbol` reports: fixed (Phase C).
 - CSS class reference columns (`cssclasses.Ref.Char`) are not UTF-16 converted.
