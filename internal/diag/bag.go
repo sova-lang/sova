@@ -37,6 +37,10 @@ func (bag *DiagnosticsBag) Report(code DiagnosticCode, span TextSpan, args ...an
 	bag.arr = append(bag.arr, msg)
 }
 
+func (bag *DiagnosticsBag) Add(d Diagnostic) {
+	bag.arr = append(bag.arr, d)
+}
+
 func (bag *DiagnosticsBag) Errored() bool {
 	hasErrors, _, _ := bag.Results()
 	return hasErrors

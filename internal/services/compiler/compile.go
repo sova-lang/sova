@@ -7,9 +7,6 @@ import (
 	"sort"
 	"sova/internal/diag"
 	"sova/internal/ir"
-	"sova/internal/parser"
-
-	"github.com/antlr4-go/antlr/v4"
 )
 
 type PackageLoader func(c *CompilerContext, path string) error
@@ -24,6 +21,7 @@ type CompilerContext struct {
 	NameMap      *ir.NameMap
 	Cache        map[string]any
 	Loader       PackageLoader
+	ParseCache   *ParseCache
 
 	ctx context.Context
 }
@@ -61,23 +59,29 @@ func (c *CompilerContext) SetBuildConfig(key string, value any) {
 }
 
 func (c *CompilerContext) preparse(file *ir.PreparsedFile) (ok bool) {
-	is := antlr.NewInputStream(file.Content)
-	lexer := parser.NewSovaLexer(is)
-	lexer.RemoveErrorListeners()
-	lexer.AddErrorListener(diag.NewAntlrErrorListener(file.Filename, c.Diag))
-	cts := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
-	p := parser.NewSovaParser(cts)
-	p.RemoveErrorListeners()
-	p.AddErrorListener(diag.NewAntlrErrorListener(file.Filename, c.Diag))
-	visitor := ir.NewVisitor(file.Filename, c.NodeAlloc, c.Diag)
-	visitor.SetTokenStream(cts)
 	defer func() {
 		if r := recover(); r != nil {
 			c.Diag.Report(diag.ErrVisitorPanic, diag.NoSpan, file.Filename, fmt.Sprint(r))
 			ok = false
 		}
 	}()
-	rawHir := visitor.Visit(p.File())
+
+	var parsed *parsedSource
+	if c.ParseCache != nil {
+		parsed = c.ParseCache.get(file.Filename, file.Content)
+	} else {
+		parsed = parseSource(file.Filename, file.Content)
+	}
+
+	for _, d := range parsed.diags {
+		c.Diag.Add(d)
+	}
+
+	parsed.mu.Lock()
+	defer parsed.mu.Unlock()
+	visitor := ir.NewVisitor(file.Filename, c.NodeAlloc, c.Diag)
+	visitor.SetTokenStream(parsed.tokens)
+	rawHir := visitor.Visit(parsed.tree)
 	if rawHir == nil {
 		log.Printf("Failed to parse file %s\n", file.Filename)
 		return false
