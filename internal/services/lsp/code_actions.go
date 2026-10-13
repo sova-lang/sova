@@ -47,6 +47,10 @@ func (s *Server) CodeAction(ctx context.Context, params *protocol.CodeActionPara
 			actions = append(actions, unusedFixes(c, file, filename, src, params.TextDocument.URI, d)...)
 		case diag.ErrUndeclaredSymbol.ID():
 			actions = append(actions, importFixes(c, file, src, params.TextDocument.URI, d)...)
+		case diag.ErrCrossSideReference.ID():
+			if action := wireFix(c, snap, params.TextDocument.URI, d); action != nil {
+				actions = append(actions, *action)
+			}
 		}
 	}
 

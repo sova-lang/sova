@@ -139,3 +139,76 @@ func quickFix(title string, docURI uri.URI, d protocol.Diagnostic, edit protocol
 		Edit:        &protocol.WorkspaceEdit{Changes: map[uri.URI][]protocol.TextEdit{docURI: {edit}}},
 	}
 }
+
+func wireFix(c *compiler.CompilerContext, snap *Snapshot, docURI uri.URI, d protocol.Diagnostic) *protocol.CodeAction {
+	sym, _ := symbolAtCursor(c, docURI, d.Range.Start)
+	idx := xrefsOf(c)
+	symbol, ok := idx.symbols[sym]
+	if !ok {
+		return nil
+	}
+
+	for _, occ := range idx.refs[sym] {
+		if !occ.isDecl || !inWorkspace(occ.span.File) {
+			continue
+		}
+
+		declURI := uriForSpan(c, snap, occ.span)
+		text, ok := snap.ReadFile(declURI)
+		if !ok {
+			return nil
+		}
+
+		m := NewMapper(text)
+		nameOffset := m.PositionOffset(rangeOf(c, occ.span).Start)
+		keyword, at := declarationKeyword(text, nameOffset)
+		if at < 0 {
+			return nil
+		}
+
+		pos := m.OffsetPosition(at)
+		edits := []protocol.TextEdit{{Range: protocol.Range{Start: pos, End: pos}, NewText: "wire "}}
+		title := fmt.Sprintf("Make %q a wire function", symbol.Name)
+		if keyword != "func" {
+			title = fmt.Sprintf("Make %q a wired %s", symbol.Name, keyword)
+			nameEnd := m.PositionOffset(rangeOf(c, occ.span).End)
+			if !strings.HasPrefix(strings.TrimLeft(text[nameEnd:], " \t"), ":") && symbol.Typ != 0 {
+				end := m.OffsetPosition(nameEnd)
+				edits = append(edits, protocol.TextEdit{Range: protocol.Range{Start: end, End: end}, NewText: ": " + formatType(c.TypeUniverse, symbol.Typ)})
+			}
+		}
+
+		return &protocol.CodeAction{
+			Title:       title,
+			Kind:        protocol.QuickFix,
+			Diagnostics: []protocol.Diagnostic{d},
+			IsPreferred: true,
+			Edit:        &protocol.WorkspaceEdit{Changes: map[uri.URI][]protocol.TextEdit{declURI: edits}},
+		}
+	}
+
+	return nil
+}
+
+func declarationKeyword(text string, nameOffset int) (string, int) {
+	lineStart := strings.LastIndexByte(text[:nameOffset], '\n') + 1
+	before := text[lineStart:nameOffset]
+	for _, keyword := range []string{"func", "let", "const"} {
+		idx := strings.LastIndex(before, keyword+" ")
+		if idx < 0 {
+			continue
+		}
+
+		if idx > 0 && isIdentChar(before[idx-1]) {
+			continue
+		}
+
+		if strings.Contains(before[:idx], "wire") {
+			return "", -1
+		}
+
+		return keyword, lineStart + idx
+	}
+
+	return "", -1
+}

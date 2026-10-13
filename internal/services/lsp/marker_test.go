@@ -788,15 +788,18 @@ func (e *markerEnv) runCodeAction(m marker) {
 			continue
 		}
 
-		golden := m.call.args[2].text + "/" + m.file
-		want, ok := e.files[golden]
-		if !ok {
-			e.errorf(m, "missing golden file %s", golden)
-			return
-		}
+		for u, edits := range action.Edit.Changes {
+			name := strings.TrimPrefix(filepath.ToSlash(strings.TrimPrefix(string(u), string(e.uri(""))+"/")), "/")
+			golden := m.call.args[2].text + "/" + name
+			want, ok := e.files[golden]
+			if !ok {
+				e.errorf(m, "missing golden file %s", golden)
+				continue
+			}
 
-		if got := applyEdits(e.files[m.file], action.Edit.Changes[loc.uri]); got != want {
-			e.errorf(m, "after %q:\n%s\nwant:\n%s", action.Title, got, want)
+			if got := applyEdits(e.files[name], edits); got != want {
+				e.errorf(m, "after %q in %s:\n%s\nwant:\n%s", action.Title, name, got, want)
+			}
 		}
 
 		return

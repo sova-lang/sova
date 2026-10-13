@@ -1,0 +1,46 @@
+Using a declaration of the other side requires `wire`; the quick fix adds it to the declaration.
+
+-- backend.sova --
+package app on backend
+
+func secret(): int {
+    return 1
+}
+
+const limit = 3
+
+wire func allowed(): int {
+    return secret()
+}
+-- frontend.sova --
+package app on frontend
+
+func show() {
+    print(secret()) //@diag("secret", "declared on the backend"), codeaction("secret", "Make \"secret\" a wire function", "@wired")
+    print(limit) //@diag("limit", "unless it is wired"), codeaction("limit", "Make \"limit\" a wired const", "@wiredconst")
+    print(allowed())
+}
+-- @wired/backend.sova --
+package app on backend
+
+wire func secret(): int {
+    return 1
+}
+
+const limit = 3
+
+wire func allowed(): int {
+    return secret()
+}
+-- @wiredconst/backend.sova --
+package app on backend
+
+func secret(): int {
+    return 1
+}
+
+wire const limit: int = 3
+
+wire func allowed(): int {
+    return secret()
+}
