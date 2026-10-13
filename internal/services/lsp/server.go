@@ -50,8 +50,8 @@ func serveStream(ctx context.Context, stream jsonrpc2.Stream, logSink io.Writer)
 
 	srv.session = NewSession(srv.client, logger.Named("session"))
 
-	handler := protocol.ServerHandler(srv, jsonrpc2.MethodNotFoundHandler)
-	conn.Go(ctx, handler)
+	handler := newDispatcher(protocol.ServerHandler(srv, jsonrpc2.MethodNotFoundHandler))
+	conn.Go(ctx, handler.handle)
 	<-conn.Done()
 	if err := conn.Err(); err != nil && err != io.EOF {
 		return fmt.Errorf("jsonrpc connection: %w", err)
