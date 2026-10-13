@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.lsp.dev/jsonrpc2"
@@ -36,6 +37,9 @@ type Server struct {
 	parseCache *compiler.ParseCache
 	files      *fileCache
 	config     *settingsStore
+
+	pullDiagnostics   atomic.Bool
+	diagnosticRefresh atomic.Bool
 
 	tokenResults   tokenResultCache
 	completionDocs completionDocs
@@ -73,6 +77,8 @@ func newServer(conn jsonrpc2.Conn, logger *zap.Logger) *Server {
 
 func (s *Server) serve(ctx context.Context) error {
 	handler := newDispatcher(protocol.ServerHandler(s, jsonrpc2.MethodNotFoundHandler), s.extensions())
+	handler.onInitialize = s.noteInitializeParams
+	handler.capabilities = s.initializeCapabilities
 	s.conn.Go(ctx, handler.handle)
 	<-s.conn.Done()
 	if err := s.conn.Err(); err != nil && err != io.EOF {

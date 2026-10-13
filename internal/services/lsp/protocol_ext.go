@@ -29,6 +29,7 @@ func (s *Server) extensions() map[string]extensionHandler {
 		"textDocument/prepareTypeHierarchy": extension(s.PrepareTypeHierarchy),
 		"typeHierarchy/supertypes":          extension(s.Supertypes),
 		"typeHierarchy/subtypes":            extension(s.Subtypes),
+		"textDocument/diagnostic":           extension(s.DocumentDiagnostics),
 	}
 }
 
@@ -38,7 +39,7 @@ var extensionCapabilities = map[string]any{
 	"typeHierarchyProvider":  true,
 }
 
-func decorateInitializeResult(result any) any {
+func decorateInitializeResult(result any, extra map[string]any) any {
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return result
@@ -55,7 +56,7 @@ func decorateInitializeResult(result any) any {
 		decoded["capabilities"] = caps
 	}
 
-	for key, value := range extensionCapabilities {
+	for key, value := range extra {
 		caps[key] = value
 	}
 

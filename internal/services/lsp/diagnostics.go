@@ -39,6 +39,10 @@ func (s *Server) scheduleDiagnostics(ctx context.Context, snap *Snapshot, change
 }
 
 func (s *Server) publishParseDiagnostics(ctx context.Context, snap *Snapshot, u uri.URI) {
+	if s.pullDiagnostics.Load() {
+		return
+	}
+
 	text, ok := snap.overlays[u]
 	if !ok {
 		return
@@ -101,35 +105,13 @@ func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
 		return
 	}
 
-	root := uriToPath(snap.Root)
-	if root == "" {
-		root = "."
-	}
-
 	c, _, _ := snap.Compile(s.compileSnapshot)
-	byURI := s.bucketDiagnosticsByURI(c, root, diags)
-	for u := range snap.overlays {
-		if _, ok := byURI[u]; !ok {
+	byURI := s.diagnosticsByURI(snap, c, diags)
+	pull := s.pullDiagnostics.Load()
+	if pull {
+		for u := range snap.overlays {
 			byURI[u] = nil
 		}
-	}
-
-	if c != nil {
-		for u := range byURI {
-			_, file, _ := lookupFileByURI(c, u)
-			if file == nil {
-				continue
-			}
-
-			if extra := cssClassDiagnostics(c, file); len(extra) > 0 {
-				byURI[u] = append(byURI[u], extra...)
-			}
-
-			if s.settings().UnusedHints && !hasErrorDiagnostic(byURI[u]) {
-				byURI[u] = append(byURI[u], unusedDiagnostics(c, file, filenameForHir(c, file))...)
-			}
-		}
-
 	}
 
 	s.diagMu.Lock()
@@ -170,9 +152,48 @@ func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
 		}
 	}
 
+	if pull && s.diagnosticRefresh.Load() {
+		go func() { _, _ = s.conn.Call(context.Background(), "workspace/diagnostic/refresh", nil, nil) }()
+	}
+
 	if s.diagnosticsDone != nil {
 		s.diagnosticsDone(snap.ID)
 	}
+}
+
+func (s *Server) diagnosticsByURI(snap *Snapshot, c *compiler.CompilerContext, diags []diag.Diagnostic) map[uri.URI][]protocol.Diagnostic {
+	root := uriToPath(snap.Root)
+	if root == "" {
+		root = "."
+	}
+
+	byURI := s.bucketDiagnosticsByURI(c, root, diags)
+	for u := range snap.overlays {
+		if _, ok := byURI[u]; !ok {
+			byURI[u] = nil
+		}
+	}
+
+	if c == nil {
+		return byURI
+	}
+
+	for u := range byURI {
+		_, file, _ := lookupFileByURI(c, u)
+		if file == nil {
+			continue
+		}
+
+		if extra := cssClassDiagnostics(c, file); len(extra) > 0 {
+			byURI[u] = append(byURI[u], extra...)
+		}
+
+		if s.settings().UnusedHints && !hasErrorDiagnostic(byURI[u]) {
+			byURI[u] = append(byURI[u], unusedDiagnostics(c, file, filenameForHir(c, file))...)
+		}
+	}
+
+	return byURI
 }
 
 type lspBuildConfig struct {

@@ -15,8 +15,10 @@ var orderedCalls = map[string]bool{
 }
 
 type dispatcher struct {
-	inner      jsonrpc2.Handler
-	extensions map[string]extensionHandler
+	inner        jsonrpc2.Handler
+	extensions   map[string]extensionHandler
+	onInitialize func(json.RawMessage)
+	capabilities func() map[string]any
 
 	mu       sync.Mutex
 	inflight map[jsonrpc2.ID]context.CancelFunc
@@ -34,9 +36,18 @@ func (d *dispatcher) handle(ctx context.Context, reply jsonrpc2.Replier, req jso
 
 	call, isCall := req.(*jsonrpc2.Call)
 	if req.Method() == protocol.MethodInitialize {
+		if d.onInitialize != nil {
+			d.onInitialize(req.Params())
+		}
+
+		extra := extensionCapabilities
+		if d.capabilities != nil {
+			extra = d.capabilities()
+		}
+
 		decorated := func(ctx context.Context, result interface{}, err error) error {
 			if err == nil && result != nil {
-				result = decorateInitializeResult(result)
+				result = decorateInitializeResult(result, extra)
 			}
 
 			return reply(ctx, result, err)
