@@ -252,6 +252,7 @@ func (c *CompilerContext) runPipeline(pipeline []string) error {
 	}
 
 	pm.SetContext(c.ctx)
+	defer c.Diag.Normalize()
 
 	pkgs := c.topoSortPackages()
 

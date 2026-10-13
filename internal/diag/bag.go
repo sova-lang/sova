@@ -41,6 +41,40 @@ func (bag *DiagnosticsBag) Add(d Diagnostic) {
 	bag.arr = append(bag.arr, d)
 }
 
+func (bag *DiagnosticsBag) Normalize() {
+	type key struct {
+		code DiagnosticCode
+		span TextSpan
+		msg  string
+	}
+
+	realErrors := false
+	for _, d := range bag.arr {
+		if d.Level == LevelError && !isCascade(d) {
+			realErrors = true
+			break
+		}
+	}
+
+	seen := map[key]bool{}
+	kept := bag.arr[:0]
+	for _, d := range bag.arr {
+		k := key{d.DiagnosticCode, d.S, d.Msg}
+		if seen[k] || (realErrors && isCascade(d)) {
+			continue
+		}
+
+		seen[k] = true
+		kept = append(kept, d)
+	}
+
+	bag.arr = kept
+}
+
+func isCascade(d Diagnostic) bool {
+	return d.Category == CategoryType && strings.Contains(d.Msg, "<unresolved>")
+}
+
 func (bag *DiagnosticsBag) Errored() bool {
 	hasErrors, _, _ := bag.Results()
 	return hasErrors

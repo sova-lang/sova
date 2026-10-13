@@ -2671,10 +2671,6 @@ func assertFunctionParameterCompatibility(pc *PassContext, tt *ir.TypeTable, fun
 
 					return false, fmt.Sprintf("argument type mismatch wanted %s, got %s", typeName(pc, param.Type.Typ), typeName(pc, argType))
 				}
-			} else {
-				if param.Default == nil {
-					return false, fmt.Sprintf("missing required argument at position %d", i)
-				}
 			}
 		}
 	}

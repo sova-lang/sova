@@ -4,7 +4,7 @@ Semantic and syntax diagnostics land on the offending token.
 on shared
 
 func main() {
-    let a = missing() //@diag("missing", "undeclared"), diag("missing", "type mismatch")
+    let a = missing() //@diag("missing", "undeclared")
     print(a)
 }
 -- broken.sova --
