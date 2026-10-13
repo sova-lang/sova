@@ -28,12 +28,16 @@ func (s *Server) CodeLens(ctx context.Context, params *protocol.CodeLensParams) 
 		return nil, nil
 	}
 
+	settings := s.settings()
 	var lenses []protocol.CodeLens
 	for _, st := range file.Statements {
 		switch n := st.(type) {
 		case *ir.FuncDeclStmt:
-			lenses = append(lenses, refsCountLens(c, n.Name.Sym, n.Name.Span))
-			lenses = append(lenses, wireLenses(c, n)...)
+			lenses = appendRefsLens(lenses, settings, c, n.Name.Sym, n.Name.Span)
+			if settings.LensWire {
+				lenses = append(lenses, wireLenses(c, n)...)
+			}
+
 			if n.Name.Name == "main" {
 				lenses = append(lenses, protocol.CodeLens{
 					Range: rangeOf(c, n.Name.Span),
@@ -46,18 +50,18 @@ func (s *Server) CodeLens(ctx context.Context, params *protocol.CodeLensParams) 
 			}
 
 		case *ir.TypeDeclStmt:
-			lenses = append(lenses, refsCountLens(c, n.Name.Sym, n.Name.Span))
+			lenses = appendRefsLens(lenses, settings, c, n.Name.Sym, n.Name.Span)
 		case *ir.EnumDeclStmt:
-			lenses = append(lenses, refsCountLens(c, n.Name.Sym, n.Name.Span))
+			lenses = appendRefsLens(lenses, settings, c, n.Name.Sym, n.Name.Span)
 		case *ir.InterfaceDeclStmt:
-			lenses = append(lenses, refsCountLens(c, n.Name.Sym, n.Name.Span))
+			lenses = appendRefsLens(lenses, settings, c, n.Name.Sym, n.Name.Span)
 		case *ir.VarDeclStmt:
 			for _, tgt := range n.Targets {
 				if tgt.Name == nil {
 					continue
 				}
 
-				lenses = append(lenses, refsCountLens(c, tgt.Name.Sym, tgt.Name.Span))
+				lenses = appendRefsLens(lenses, settings, c, tgt.Name.Sym, tgt.Name.Span)
 			}
 
 		case *ir.TestDeclStmt:
@@ -130,4 +134,12 @@ func plural(n int, noun string) string {
 	}
 
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+func appendRefsLens(lenses []protocol.CodeLens, settings Settings, c *compiler.CompilerContext, sym ir.SymID, span diag.TextSpan) []protocol.CodeLens {
+	if !settings.LensReferences {
+		return lenses
+	}
+
+	return append(lenses, refsCountLens(c, sym, span))
 }

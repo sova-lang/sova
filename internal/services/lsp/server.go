@@ -35,6 +35,7 @@ type Server struct {
 
 	parseCache *compiler.ParseCache
 	files      *fileCache
+	config     *settingsStore
 
 	terminate func(code int)
 }
@@ -60,6 +61,7 @@ func newServer(conn jsonrpc2.Conn, logger *zap.Logger) *Server {
 		diagnosticsDelay: defaultDiagnosticsDelay,
 		parseCache:       compiler.NewParseCache(),
 		files:            newFileCache(),
+		config:           &settingsStore{current: defaultSettings()},
 	}
 
 	srv.session = NewSession(srv.client, logger.Named("session"))

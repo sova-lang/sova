@@ -18,6 +18,7 @@ func (s *Server) InlayHints(ctx context.Context, params *inlayHintParams) ([]inl
 			return []inlayHint{}, nil
 		}
 
+		settings := s.settings()
 		out := []inlayHint{}
 		add := func(h inlayHint) {
 			if !positionBefore(h.Position, params.Range.Start) && !positionBefore(params.Range.End, h.Position) {
@@ -28,11 +29,19 @@ func (s *Server) InlayHints(ctx context.Context, params *inlayHintParams) ([]inl
 		ir.WalkStmts(file.Statements, func(n ir.Node) ir.WalkAction {
 			switch x := n.(type) {
 			case *ir.VarDeclStmt:
+				if !settings.InlayTypes {
+					break
+				}
+
 				for _, h := range typeHints(c, x) {
 					add(h)
 				}
 
 			case *ir.FuncCallExpr:
+				if !settings.InlayParameters {
+					break
+				}
+
 				for _, h := range parameterHints(c, x) {
 					add(h)
 				}

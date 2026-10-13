@@ -23,7 +23,10 @@ func (s *Server) scheduleDiagnostics(ctx context.Context, snap *Snapshot, change
 			s.publishParseDiagnostics(ctx, snap, changed)
 		}
 
-		timer := time.NewTimer(s.diagnosticsDelay)
+		s.diagMu.Lock()
+		delay := s.diagnosticsDelay
+		s.diagMu.Unlock()
+		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {
 		case <-timer.C:
@@ -122,7 +125,7 @@ func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
 				byURI[u] = append(byURI[u], extra...)
 			}
 
-			if !hasErrorDiagnostic(byURI[u]) {
+			if s.settings().UnusedHints && !hasErrorDiagnostic(byURI[u]) {
 				byURI[u] = append(byURI[u], unusedDiagnostics(c, file, filenameForHir(c, file))...)
 			}
 		}

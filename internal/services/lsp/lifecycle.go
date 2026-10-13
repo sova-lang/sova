@@ -75,11 +75,6 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 	}, nil
 }
 
-func (s *Server) Initialized(ctx context.Context, params *protocol.InitializedParams) error {
-	s.logger.Info("initialized")
-	return nil
-}
-
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
