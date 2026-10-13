@@ -57,11 +57,11 @@ func TestFormattingSmoke(t *testing.T) {
 		t.Fatalf("formatting: %v", err)
 	}
 
-	if len(edits) != 1 {
-		t.Fatalf("expected exactly one full-replacement edit, got %d", len(edits))
+	if len(edits) == 0 {
+		t.Fatal("expected formatting edits")
 	}
 
-	out := edits[0].NewText
+	out := applyEdits(src, edits)
 	if !strings.Contains(out, "func main() {") {
 		t.Fatalf("formatted output should contain canonical `func main() {`, got:\n%s", out)
 	}
