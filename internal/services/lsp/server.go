@@ -37,7 +37,8 @@ type Server struct {
 	files      *fileCache
 	config     *settingsStore
 
-	tokenResults tokenResultCache
+	tokenResults   tokenResultCache
+	completionDocs completionDocs
 
 	terminate func(code int)
 }

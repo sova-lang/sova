@@ -47,7 +47,7 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 			},
 			CompletionProvider: &protocol.CompletionOptions{
 				TriggerCharacters: []string{".", "@", "\""},
-				ResolveProvider:   false,
+				ResolveProvider:   true,
 			},
 			FoldingRangeProvider: true,
 			CodeLensProvider: &protocol.CodeLensOptions{

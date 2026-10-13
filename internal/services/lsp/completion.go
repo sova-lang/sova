@@ -60,6 +60,7 @@ func (s *Server) Completion(ctx context.Context, params *protocol.CompletionPara
 
 	items = cc.finalize(items)
 	applyWordReplaceRange(items, src, params.Position, ctxKind)
+	s.completionDocs.stash(items)
 	return &protocol.CompletionList{Items: items, IsIncomplete: false}, nil
 }
 
