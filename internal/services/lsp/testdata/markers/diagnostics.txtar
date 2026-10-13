@@ -1,0 +1,15 @@
+Semantic and syntax diagnostics land on the offending token.
+
+-- main.sova --
+on shared
+
+func main() {
+    let a = missing() //@diag("missing", "undeclared"), diag("missing", "type mismatch")
+    print(a)
+}
+-- broken.sova --
+on shared
+
+func broken() {
+    let = 1 //@diag("= 1", "")
+}

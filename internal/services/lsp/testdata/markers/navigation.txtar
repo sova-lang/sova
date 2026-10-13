@@ -1,0 +1,14 @@
+Hover, definition and references inside one package.
+
+-- main.sova --
+on shared
+
+func add(a: int, b: int): int { //@loc(addDecl, "add")
+    return a + b
+}
+
+func main() {
+    let x = add(1, 2) //@hover("add", "func add"), def("add", addDecl), loc(addCall, "add")
+    let y = add(x, 3) //@loc(yDecl, "y"), refs("add", addDecl, addCall, addCall2), loc(addCall2, "add")
+    print(y) //@def("y", yDecl)
+}

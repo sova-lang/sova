@@ -1,0 +1,15 @@
+Member and identifier completion.
+
+-- main.sova --
+on shared
+
+type Point {
+    x: int
+    y: int
+}
+
+func main() {
+    let p = new Point()
+    let q = p.x //@complete("p.", "x", "y")
+    print(q)
+}

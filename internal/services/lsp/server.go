@@ -29,6 +29,7 @@ type Server struct {
 	diagMu           sync.Mutex
 	publishedURIs    map[string]struct{}
 	diagnosticsDelay time.Duration
+	diagnosticsDone  func(snapshotID int64)
 
 	terminate func(code int)
 }
@@ -42,7 +43,10 @@ func serveStream(ctx context.Context, stream jsonrpc2.Stream, logSink io.Writer)
 	logger := buildLogger(logSink)
 	defer logger.Sync()
 
-	conn := jsonrpc2.NewConn(stream)
+	return newServer(jsonrpc2.NewConn(stream), logger).serve(ctx)
+}
+
+func newServer(conn jsonrpc2.Conn, logger *zap.Logger) *Server {
 	srv := &Server{
 		logger:           logger,
 		conn:             conn,
@@ -52,11 +56,14 @@ func serveStream(ctx context.Context, stream jsonrpc2.Stream, logSink io.Writer)
 	}
 
 	srv.session = NewSession(srv.client, logger.Named("session"))
+	return srv
+}
 
-	handler := newDispatcher(protocol.ServerHandler(srv, jsonrpc2.MethodNotFoundHandler))
-	conn.Go(ctx, handler.handle)
-	<-conn.Done()
-	if err := conn.Err(); err != nil && err != io.EOF {
+func (s *Server) serve(ctx context.Context) error {
+	handler := newDispatcher(protocol.ServerHandler(s, jsonrpc2.MethodNotFoundHandler))
+	s.conn.Go(ctx, handler.handle)
+	<-s.conn.Done()
+	if err := s.conn.Err(); err != nil && err != io.EOF {
 		return fmt.Errorf("jsonrpc connection: %w", err)
 	}
 

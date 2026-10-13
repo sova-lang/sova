@@ -1,0 +1,21 @@
+Positions after non-ASCII characters are UTF-16 code units.
+
+-- main.sova --
+on shared
+
+func greet(name: string): string { //@loc(greetDecl, "greet")
+    return name
+}
+
+func pair(a: string, b: string): string {
+    return a
+}
+
+func main() {
+    let label = "grüße 😀😀" //@loc(labelDecl, "label")
+    let joined = pair("😀😀😀😀😀😀😀😀 ä", greet(label)) //@hover("greet(", "func greet"), def("greet(", greetDecl), def("label)", labelDecl), loc(greetCall, "greet("), loc(labelUse, "label)"), loc(joinedDecl, "joined")
+    let other = pair("ü😀😀😀😀😀😀", unknownThing) //@diag("unknownThing", "undeclared"), diag("pair(", "missing required argument")
+    print(joined) //@refs("joined", joinedDecl, joinedUse), loc(joinedUse, "joined")
+    print(other)
+    print(greet("x")) //@refs("greet(", greetDecl, greetCall, greetCall2), loc(greetCall2, "greet(")
+}
