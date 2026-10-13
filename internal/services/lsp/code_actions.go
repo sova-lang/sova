@@ -12,7 +12,8 @@ import (
 )
 
 func (s *Server) CodeAction(ctx context.Context, params *protocol.CodeActionParams) ([]protocol.CodeAction, error) {
-	snap := s.session.Snapshot()
+	snap, release := s.session.Acquire()
+	defer release()
 	if snap == nil {
 		return nil, nil
 	}

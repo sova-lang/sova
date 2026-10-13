@@ -10,7 +10,8 @@ import (
 )
 
 func (s *Server) DocumentSymbol(ctx context.Context, params *protocol.DocumentSymbolParams) ([]interface{}, error) {
-	snap := s.session.Snapshot()
+	snap, release := s.session.Acquire()
+	defer release()
 	if snap == nil {
 		return nil, nil
 	}

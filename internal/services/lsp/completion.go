@@ -7,7 +7,8 @@ import (
 )
 
 func (s *Server) Completion(ctx context.Context, params *protocol.CompletionParams) (*protocol.CompletionList, error) {
-	snap := s.session.Snapshot()
+	snap, release := s.session.Acquire()
+	defer release()
 	if snap == nil {
 		return nil, nil
 	}

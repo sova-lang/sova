@@ -9,7 +9,8 @@ import (
 
 func withSnapshot[T any](s *Server, fn func(snap *Snapshot, c *compiler.CompilerContext) (T, error)) (T, error) {
 	var zero T
-	snap := s.session.Snapshot()
+	snap, release := s.session.Acquire()
+	defer release()
 	if snap == nil {
 		return zero, nil
 	}

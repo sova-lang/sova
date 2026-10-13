@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,13 @@ type Snapshot struct {
 	Root     uri.URI
 	overlays map[uri.URI]string
 
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	refMu      sync.Mutex
+	refs       int
+	superseded bool
+
 	compileOnce sync.Once
 	compileCtx  *compiler.CompilerContext
 	compileDiag []diag.Diagnostic
@@ -32,6 +40,36 @@ func (s *Snapshot) Compile(build CompileFunc) (*compiler.CompilerContext, []diag
 		s.compileCtx, s.compileDiag, s.compileErr = build(s)
 	})
 	return s.compileCtx, s.compileDiag, s.compileErr
+}
+
+func (s *Snapshot) Context() context.Context {
+	return s.ctx
+}
+
+func (s *Snapshot) acquire() {
+	s.refMu.Lock()
+	s.refs++
+	s.refMu.Unlock()
+}
+
+func (s *Snapshot) release() {
+	s.refMu.Lock()
+	s.refs--
+	idle := s.superseded && s.refs == 0
+	s.refMu.Unlock()
+	if idle {
+		s.cancel()
+	}
+}
+
+func (s *Snapshot) supersede() {
+	s.refMu.Lock()
+	s.superseded = true
+	idle := s.refs == 0
+	s.refMu.Unlock()
+	if idle {
+		s.cancel()
+	}
 }
 
 type CompileFunc func(s *Snapshot) (*compiler.CompilerContext, []diag.Diagnostic, error)

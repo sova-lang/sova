@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
@@ -16,8 +17,65 @@ import (
 	"sova/internal/services/loader"
 )
 
-func (s *Server) scheduleDiagnostics(ctx context.Context, snap *Snapshot) {
-	go s.runDiagnostics(ctx, snap)
+func (s *Server) scheduleDiagnostics(ctx context.Context, snap *Snapshot, changed uri.URI) {
+	go func() {
+		if changed != "" {
+			s.publishParseDiagnostics(ctx, snap, changed)
+		}
+
+		timer := time.NewTimer(s.diagnosticsDelay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-snap.Context().Done():
+			return
+		}
+
+		s.runDiagnostics(ctx, snap)
+	}()
+}
+
+func (s *Server) publishParseDiagnostics(ctx context.Context, snap *Snapshot, u uri.URI) {
+	text, ok := snap.overlays[u]
+	if !ok {
+		return
+	}
+
+	path := uriToPath(u)
+	if path == "" {
+		return
+	}
+
+	c := compiler.New()
+	c.AddSource(path, text)
+	var items []protocol.Diagnostic
+	for _, d := range c.Diag.Diagnostics() {
+		if d.Level == diag.LevelError && d.S.File != "" {
+			items = append(items, toLSPDiagnostic(d))
+		}
+	}
+
+	if len(items) == 0 || s.session.Snapshot() != snap {
+		return
+	}
+
+	s.diagMu.Lock()
+	if s.publishedURIs == nil {
+		s.publishedURIs = map[string]struct{}{}
+	}
+
+	s.publishedURIs[string(u)] = struct{}{}
+	s.diagMu.Unlock()
+
+	params := &protocol.PublishDiagnosticsParams{
+		URI:         u,
+		Version:     uint32(s.session.OverlayVersion(u)),
+		Diagnostics: items,
+	}
+
+	if err := s.client.PublishDiagnostics(ctx, params); err != nil {
+		s.logger.Warn("publishDiagnostics failed", zap.Error(err), zap.String("uri", string(u)))
+	}
 }
 
 func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
@@ -27,7 +85,10 @@ func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
 
 	_, diags, err := snap.Compile(s.compileSnapshot)
 	if err != nil {
-		s.logger.Warn("compile snapshot failed", zap.Error(err))
+		if snap.Context().Err() == nil {
+			s.logger.Warn("compile snapshot failed", zap.Error(err))
+		}
+
 		return
 	}
 
@@ -105,15 +166,15 @@ type lspBuildConfig struct {
 	root string
 }
 
-func (c lspBuildConfig) OutputDirectory() string  { return ".output" }
+func (c lspBuildConfig) OutputDirectory() string { return ".output" }
 
-func (c lspBuildConfig) OutputBaseName() string   { return "output" }
+func (c lspBuildConfig) OutputBaseName() string { return "output" }
 
-func (c lspBuildConfig) SourceDirectory() string  { return c.root }
+func (c lspBuildConfig) SourceDirectory() string { return c.root }
 
 func (c lspBuildConfig) SCSSCommandValue() string { return "" }
 
-func (c lspBuildConfig) SCSSDisabledValue() bool  { return false }
+func (c lspBuildConfig) SCSSDisabledValue() bool { return false }
 
 func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerContext, retDiags []diag.Diagnostic, retErr error) {
 	root := uriToPath(snap.Root)
@@ -122,6 +183,7 @@ func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerConte
 	}
 
 	c := compiler.New()
+	c.SetContext(snap.Context())
 	c.SetBuildConfig("build_config", lspBuildConfig{root: root})
 	if root != "" {
 
@@ -144,6 +206,10 @@ func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerConte
 	}()
 	sourcesByPath := s.collectSources(snap, root)
 	for path, content := range sourcesByPath {
+		if err := c.Interrupted(); err != nil {
+			return nil, nil, err
+		}
+
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			rel = path
@@ -153,6 +219,10 @@ func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerConte
 	}
 
 	_ = c.Check()
+	if err := c.Interrupted(); err != nil {
+		return nil, nil, err
+	}
+
 	return c, c.Diag.Diagnostics(), nil
 }
 

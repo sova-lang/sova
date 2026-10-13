@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"sort"
@@ -23,6 +24,8 @@ type CompilerContext struct {
 	NameMap      *ir.NameMap
 	Cache        map[string]any
 	Loader       PackageLoader
+
+	ctx context.Context
 }
 
 func New() *CompilerContext {
@@ -39,6 +42,18 @@ func New() *CompilerContext {
 
 	registerBuiltinPackages(c)
 	return c
+}
+
+func (c *CompilerContext) SetContext(ctx context.Context) {
+	c.ctx = ctx
+}
+
+func (c *CompilerContext) Interrupted() error {
+	if c.ctx == nil {
+		return nil
+	}
+
+	return c.ctx.Err()
 }
 
 func (c *CompilerContext) SetBuildConfig(key string, value any) {
@@ -132,6 +147,10 @@ func (c *CompilerContext) Check() error {
 
 func (c *CompilerContext) resolveImports() error {
 	for {
+		if err := c.Interrupted(); err != nil {
+			return err
+		}
+
 		added := false
 		for _, pkg := range c.Packages {
 			for _, f := range pkg.Files {
@@ -181,6 +200,8 @@ func (c *CompilerContext) runPipeline(pipeline []string) error {
 	if err := pm.BuildOrder(pipeline); err != nil {
 		return err
 	}
+
+	pm.SetContext(c.ctx)
 
 	pkgs := c.topoSortPackages()
 

@@ -11,7 +11,8 @@ import (
 )
 
 func (s *Server) SemanticTokensFull(ctx context.Context, params *protocol.SemanticTokensParams) (*protocol.SemanticTokens, error) {
-	snap := s.session.Snapshot()
+	snap, release := s.session.Acquire()
+	defer release()
 	if snap == nil {
 		return nil, nil
 	}

@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 
@@ -67,6 +68,18 @@ func (s *Session) Snapshot() *Snapshot {
 	return s.current
 }
 
+func (s *Session) Acquire() (*Snapshot, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil {
+		return nil, func() {}
+	}
+
+	snap := s.current
+	snap.acquire()
+	return snap, snap.release
+}
+
 func (s *Session) OverlayVersion(u uri.URI) int32 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -82,14 +95,21 @@ func (s *Session) CurrentOverlayText(u uri.URI) (string, bool) {
 
 func (s *Session) newSnapshotLocked() *Snapshot {
 	id := s.snapshotSeq.Add(1)
+	ctx, cancel := context.WithCancel(context.Background())
 	snap := &Snapshot{
 		ID:       id,
 		Root:     s.rootURI,
 		overlays: make(map[uri.URI]string, len(s.overlays)),
+		ctx:      ctx,
+		cancel:   cancel,
 	}
 
 	for k, v := range s.overlays {
 		snap.overlays[k] = v
+	}
+
+	if s.current != nil {
+		s.current.supersede()
 	}
 
 	s.current = snap

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	"go.lsp.dev/jsonrpc2"
 	"go.lsp.dev/protocol"
@@ -25,8 +26,9 @@ type Server struct {
 	mu       sync.Mutex
 	shutdown bool
 
-	diagMu        sync.Mutex
-	publishedURIs map[string]struct{}
+	diagMu           sync.Mutex
+	publishedURIs    map[string]struct{}
+	diagnosticsDelay time.Duration
 
 	terminate func(code int)
 }
@@ -42,10 +44,11 @@ func serveStream(ctx context.Context, stream jsonrpc2.Stream, logSink io.Writer)
 
 	conn := jsonrpc2.NewConn(stream)
 	srv := &Server{
-		logger:    logger,
-		conn:      conn,
-		client:    protocol.ClientDispatcher(conn, logger.Named("client")),
-		terminate: defaultTerminate,
+		logger:           logger,
+		conn:             conn,
+		client:           protocol.ClientDispatcher(conn, logger.Named("client")),
+		terminate:        defaultTerminate,
+		diagnosticsDelay: defaultDiagnosticsDelay,
 	}
 
 	srv.session = NewSession(srv.client, logger.Named("session"))
@@ -62,13 +65,15 @@ func serveStream(ctx context.Context, stream jsonrpc2.Stream, logSink io.Writer)
 
 var defaultTerminate = os.Exit
 
+const defaultDiagnosticsDelay = 250 * time.Millisecond
+
 type stdioReadWriteCloser struct{}
 
-func (stdioReadWriteCloser) Read(p []byte) (int, error)  { return os.Stdin.Read(p) }
+func (stdioReadWriteCloser) Read(p []byte) (int, error) { return os.Stdin.Read(p) }
 
 func (stdioReadWriteCloser) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 
-func (stdioReadWriteCloser) Close() error                { return nil }
+func (stdioReadWriteCloser) Close() error { return nil }
 
 func buildLogger(sink io.Writer) *zap.Logger {
 	if sink == nil || sink == io.Discard {

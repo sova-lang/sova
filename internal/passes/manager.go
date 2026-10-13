@@ -1,6 +1,7 @@
 package passes
 
 import (
+	"context"
 	"fmt"
 	"sova/internal/diag"
 	"sova/internal/ir"
@@ -10,10 +11,23 @@ import (
 type PassManager struct {
 	passes map[string]Pass
 	order  []string
+	ctx    context.Context
 }
 
 func NewPassManager() *PassManager {
 	return &PassManager{passes: make(map[string]Pass)}
+}
+
+func (pm *PassManager) SetContext(ctx context.Context) {
+	pm.ctx = ctx
+}
+
+func (pm *PassManager) interrupted() error {
+	if pm.ctx == nil {
+		return nil
+	}
+
+	return pm.ctx.Err()
 }
 
 func (pm *PassManager) Register(p Pass) {
@@ -72,6 +86,10 @@ func (pm *PassManager) BuildOrder(selected []string) error {
 func (pm *PassManager) Run(bag *diag.DiagnosticsBag, pkgs []*ir.PackageContext, types *ir.TypeTable, symAlloc *ir.IdAlloc, scAlloc *ir.IdAlloc, nodeAlloc *ir.IdAlloc, nameMap *ir.NameMap, cache map[string]any) error {
 	startAll := time.Now()
 	for _, passName := range pm.order {
+		if err := pm.interrupted(); err != nil {
+			return err
+		}
+
 		p := pm.passes[passName]
 		if p.NoErrors() && bag.Errored() {
 			return fmt.Errorf("cannot run pass %s: diagnostics bag has errors", passName)
@@ -82,6 +100,10 @@ func (pm *PassManager) Run(bag *diag.DiagnosticsBag, pkgs []*ir.PackageContext, 
 		switch p.Scope() {
 		case PerPackage:
 			for _, pkg := range pkgs {
+				if err := pm.interrupted(); err != nil {
+					return err
+				}
+
 				pc := &PassContext{Diag: bag, Pkgs: pkgs, Pkg: pkg, Types: types, SymAlloc: symAlloc, ScAlloc: scAlloc, NodeAlloc: nodeAlloc, Names: nameMap, Cache: cache}
 
 				if err := runPassWithRecover(p, pc, passName); err != nil {
@@ -91,6 +113,10 @@ func (pm *PassManager) Run(bag *diag.DiagnosticsBag, pkgs []*ir.PackageContext, 
 
 		case PerFile:
 			for _, pkg := range pkgs {
+				if err := pm.interrupted(); err != nil {
+					return err
+				}
+
 				for _, f := range pkg.Files {
 					pc := &PassContext{Diag: bag, Pkgs: pkgs, Pkg: pkg, File: f, Types: types, SymAlloc: symAlloc, ScAlloc: scAlloc, NodeAlloc: nodeAlloc, Names: nameMap, Cache: cache}
 

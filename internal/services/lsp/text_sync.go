@@ -15,7 +15,7 @@ func (s *Server) DidOpen(ctx context.Context, params *protocol.DidOpenTextDocume
 	td := params.TextDocument
 	snap := s.session.UpsertOverlay(td.URI, td.Version, td.Text)
 	s.logger.Debug("didOpen", zap.String("uri", string(td.URI)), zap.Int32("version", td.Version), zap.Int64("snapshot", snap.ID))
-	s.scheduleDiagnostics(ctx, snap)
+	s.scheduleDiagnostics(ctx, snap, td.URI)
 	return nil
 }
 
@@ -36,7 +36,7 @@ func (s *Server) DidChange(ctx context.Context, params *protocol.DidChangeTextDo
 
 	snap := s.session.UpsertOverlay(params.TextDocument.URI, params.TextDocument.Version, current)
 	s.logger.Debug("didChange", zap.String("uri", string(params.TextDocument.URI)), zap.Int32("version", params.TextDocument.Version), zap.Int64("snapshot", snap.ID), zap.Int("changes", len(params.ContentChanges)))
-	s.scheduleDiagnostics(ctx, snap)
+	s.scheduleDiagnostics(ctx, snap, params.TextDocument.URI)
 	return nil
 }
 
