@@ -57,6 +57,7 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 				CodeActionKinds: []protocol.CodeActionKind{
 					protocol.QuickFix,
 					protocol.SourceOrganizeImports,
+					protocol.RefactorExtract,
 				},
 			},
 			SemanticTokensProvider: map[string]interface{}{

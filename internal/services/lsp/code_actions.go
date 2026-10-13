@@ -39,6 +39,7 @@ func (s *Server) CodeAction(ctx context.Context, params *protocol.CodeActionPara
 		actions = append(actions, *organize)
 	}
 
+	actions = append(actions, s.refactorActions(ctx, snap, c, file, params.TextDocument.URI, src, params.Range)...)
 	filename := filenameForHir(c, file)
 	for _, d := range params.Context.Diagnostics {
 		code, _ := d.Code.(string)

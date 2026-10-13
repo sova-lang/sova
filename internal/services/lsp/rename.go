@@ -148,24 +148,7 @@ func trimToName(c *compiler.CompilerContext, span diag.TextSpan, name string) (d
 }
 
 func (s *Server) verifyRename(ctx context.Context, snap *Snapshot, c *compiler.CompilerContext, plan *renamePlan, newName string, edits map[uri.URI][]protocol.TextEdit) error {
-	overlays := make(map[uri.URI]string, len(snap.overlays)+len(edits))
-	for u, text := range snap.overlays {
-		overlays[u] = text
-	}
-
-	for u, fileEdits := range edits {
-		text, ok := snap.ReadFile(u)
-		if !ok {
-			return fmt.Errorf("cannot read %s", u)
-		}
-
-		overlays[u] = applyEdits(text, fileEdits)
-	}
-
-	probeCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	probe := &Snapshot{ID: -1, Root: snap.Root, overlays: overlays, ctx: probeCtx, cancel: cancel}
-	after, afterDiags, err := s.compileSnapshot(probe)
+	after, afterDiags, err := s.probeCompile(ctx, snap, edits)
 	if err != nil || after == nil {
 		return fmt.Errorf("rename check failed: %v", err)
 	}

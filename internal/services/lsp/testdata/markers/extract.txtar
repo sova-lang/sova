@@ -1,0 +1,71 @@
+Extract to function and extract to variable.
+
+-- main.sova --
+on shared
+
+func compute(base: int): int {
+    let doubled = base * 2 //@loc(fnStart, "let doubled")
+    let shifted = doubled + 1 //@loc(fnEnd, "doubled + 1"), extract(fnStart, fnEnd, "Extract to function", "@fn")
+    print(base * 3 + 1) //@loc(exprStart, "base * 3"), extract(exprStart, exprStart, "Extract to variable", "@var")
+    return shifted
+}
+
+func guarded(total: int): int {
+    let next = total + 1 //@loc(retStart, "let next")
+    return next //@loc(retEnd, "return next"), noextract(retStart, retEnd, "Extract to function")
+}
+
+func mutates(): int {
+    let total = 1
+    let step = 2 //@loc(mutStart, "let step")
+    total = total + step //@loc(mutEnd, "total + step"), noextract(mutStart, mutEnd, "Extract to function")
+    return total
+}
+-- @fn/main.sova --
+on shared
+
+func compute(base: int): int {
+    let shifted = extracted(base) //@loc(fnEnd, "doubled + 1"), extract(fnStart, fnEnd, "Extract to function", "@fn")
+    print(base * 3 + 1) //@loc(exprStart, "base * 3"), extract(exprStart, exprStart, "Extract to variable", "@var")
+    return shifted
+}
+
+func extracted(base: int): int {
+    let doubled = base * 2 //@loc(fnStart, "let doubled")
+    let shifted = doubled + 1
+    return shifted
+}
+
+func guarded(total: int): int {
+    let next = total + 1 //@loc(retStart, "let next")
+    return next //@loc(retEnd, "return next"), noextract(retStart, retEnd, "Extract to function")
+}
+
+func mutates(): int {
+    let total = 1
+    let step = 2 //@loc(mutStart, "let step")
+    total = total + step //@loc(mutEnd, "total + step"), noextract(mutStart, mutEnd, "Extract to function")
+    return total
+}
+-- @var/main.sova --
+on shared
+
+func compute(base: int): int {
+    let doubled = base * 2 //@loc(fnStart, "let doubled")
+    let shifted = doubled + 1 //@loc(fnEnd, "doubled + 1"), extract(fnStart, fnEnd, "Extract to function", "@fn")
+    let value = base * 3
+    print(value + 1) //@loc(exprStart, "base * 3"), extract(exprStart, exprStart, "Extract to variable", "@var")
+    return shifted
+}
+
+func guarded(total: int): int {
+    let next = total + 1 //@loc(retStart, "let next")
+    return next //@loc(retEnd, "return next"), noextract(retStart, retEnd, "Extract to function")
+}
+
+func mutates(): int {
+    let total = 1
+    let step = 2 //@loc(mutStart, "let step")
+    total = total + step //@loc(mutEnd, "total + step"), noextract(mutStart, mutEnd, "Extract to function")
+    return total
+}

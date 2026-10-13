@@ -316,6 +316,10 @@ func (e *markerEnv) run(m marker) {
 		e.runLens(m)
 	case "semtok":
 		e.runSemanticToken(m)
+	case "extract":
+		e.runExtract(m, true)
+	case "noextract":
+		e.runExtract(m, false)
 	case "noinlay":
 		e.runNoInlay(m)
 	case "typehier":
@@ -1096,4 +1100,50 @@ func (e *markerEnv) runSemanticToken(m marker) {
 	}
 
 	e.errorf(m, "no semantic token at pattern")
+}
+
+func (e *markerEnv) runExtract(m marker, want bool) {
+	if len(m.call.args) < 3 {
+		e.errorf(m, "want extract(startLoc, endLoc, title[, goldenDir])")
+		return
+	}
+
+	from, ok1 := e.namedLocation(m, m.call.args[0].text)
+	to, ok2 := e.namedLocation(m, m.call.args[1].text)
+	if !ok1 || !ok2 {
+		return
+	}
+
+	params := &protocol.CodeActionParams{
+		TextDocument: protocol.TextDocumentIdentifier{URI: from.uri},
+		Range:        protocol.Range{Start: from.start, End: to.end},
+	}
+
+	var actions []protocol.CodeAction
+	if _, err := e.client.Call(e.ctx, protocol.MethodTextDocumentCodeAction, params, &actions); err != nil {
+		e.errorf(m, "request failed: %v", err)
+		return
+	}
+
+	for _, action := range actions {
+		if action.Title != m.call.args[2].text {
+			continue
+		}
+
+		if !want {
+			e.errorf(m, "%q offered but should not be", action.Title)
+			return
+		}
+
+		golden := m.call.args[3].text + "/" + m.file
+		if got := applyEdits(e.files[m.file], action.Edit.Changes[from.uri]); got != e.files[golden] {
+			e.errorf(m, "after %q:\n%s\nwant:\n%s", action.Title, got, e.files[golden])
+		}
+
+		return
+	}
+
+	if want {
+		e.errorf(m, "%q not offered", m.call.args[2].text)
+	}
 }

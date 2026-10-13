@@ -1,0 +1,23 @@
+Extracting statements whose results are used afterwards returns them as a tuple.
+
+-- main.sova --
+on shared
+
+func pair(seed: int): int {
+    let a = seed + 1 //@loc(pStart, "let a")
+    let b = seed + 2 //@loc(pEnd, "seed + 2"), extract(pStart, pEnd, "Extract to function", "@pair")
+    return a + b
+}
+-- @pair/main.sova --
+on shared
+
+func pair(seed: int): int {
+    let a, b = extracted(seed) //@loc(pEnd, "seed + 2"), extract(pStart, pEnd, "Extract to function", "@pair")
+    return a + b
+}
+
+func extracted(seed: int): (int, int) {
+    let a = seed + 1 //@loc(pStart, "let a")
+    let b = seed + 2
+    return a, b
+}
