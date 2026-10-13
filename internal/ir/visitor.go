@@ -146,7 +146,7 @@ func (v *HirVisitor) spanFromCtx(ctx antlr.ParserRuleContext) diag.TextSpan {
 	e := ctx.GetStop()
 
 	startCol := s.GetColumn() + 1
-	endCol := e.GetColumn() + 1 + len(e.GetText())
+	endCol := e.GetColumn() + 1 + utf8.RuneCountInString(e.GetText())
 	return diag.TextSpan{
 		File:     v.filename,
 		StartLn:  s.GetLine(),
@@ -162,7 +162,7 @@ func (v *HirVisitor) spanFromTok(t antlr.Token) diag.TextSpan {
 		StartLn:  t.GetLine(),
 		StartCol: t.GetColumn() + 1,
 		EndLn:    t.GetLine(),
-		EndCol:   t.GetColumn() + 1 + len(t.GetText()),
+		EndCol:   t.GetColumn() + 1 + utf8.RuneCountInString(t.GetText()),
 	}
 }
 

@@ -24,17 +24,17 @@ func (d *AntlrErrorListener) SyntaxError(_ antlr.Recognizer, offendingSymbol any
 		d.diag.Report(ErrUnexpectedEOF, TextSpan{
 			File:     d.filename,
 			StartLn:  ln,
-			StartCol: col,
+			StartCol: col + 1,
 			EndLn:    ln,
-			EndCol:   col + 1,
+			EndCol:   col + 2,
 		})
 	} else {
 		d.diag.Report(ErrUnexpectedToken, TextSpan{
 			File:     d.filename,
 			StartLn:  ln,
-			StartCol: col,
+			StartCol: col + 1,
 			EndLn:    ln,
-			EndCol:   col + 1,
+			EndCol:   col + 2,
 		}, msg)
 	}
 }
