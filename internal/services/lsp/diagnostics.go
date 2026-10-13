@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -161,6 +162,10 @@ func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
 			s.logger.Warn("publishDiagnostics failed", zap.Error(err), zap.String("uri", string(u)))
 		}
 	}
+
+	if s.diagnosticsDone != nil {
+		s.diagnosticsDone(snap.ID)
+	}
 }
 
 type lspBuildConfig struct {
@@ -317,6 +322,7 @@ func walkSovaTree(root string, out map[string]string, skipHidden bool) {
 
 func (s *Server) bucketDiagnosticsByURI(c *compiler.CompilerContext, root string, items []diag.Diagnostic) map[uri.URI][]protocol.Diagnostic {
 	mappers := mappersOf(c)
+	seen := map[string]struct{}{}
 	out := map[uri.URI][]protocol.Diagnostic{}
 
 	for _, d := range items {
@@ -330,7 +336,14 @@ func (s *Server) bucketDiagnosticsByURI(c *compiler.CompilerContext, root string
 		}
 
 		u := pathToURI(path)
-		out[u] = append(out[u], toLSPDiagnostic(mappers.forFile(d.S.File), d))
+		item := toLSPDiagnostic(mappers.forFile(d.S.File), d)
+		key := fmt.Sprintf("%s|%v|%v|%s", u, item.Range, item.Code, item.Message)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+
+		seen[key] = struct{}{}
+		out[u] = append(out[u], item)
 	}
 
 	return out
