@@ -168,7 +168,12 @@ func newMarkerEnv(t *testing.T, archive *txtar.Archive) *markerEnv {
 	})
 
 	var init protocol.InitializeResult
-	if _, err := env.client.Call(ctx, protocol.MethodInitialize, &protocol.InitializeParams{RootURI: env.uri("")}, &init); err != nil {
+	caps := protocol.ClientCapabilities{TextDocument: &protocol.TextDocumentClientCapabilities{
+		Completion: &protocol.CompletionTextDocumentClientCapabilities{
+			CompletionItem: &protocol.CompletionTextDocumentClientCapabilitiesItem{SnippetSupport: true},
+		},
+	}}
+	if _, err := env.client.Call(ctx, protocol.MethodInitialize, &protocol.InitializeParams{RootURI: env.uri(""), Capabilities: caps}, &init); err != nil {
 		t.Fatalf("initialize: %v", err)
 	}
 
@@ -303,6 +308,10 @@ func (e *markerEnv) run(m marker) {
 		e.runHighlight(m)
 	case "codeaction":
 		e.runCodeAction(m)
+	case "rank":
+		e.runRank(m)
+	case "snippet":
+		e.runSnippet(m)
 	default:
 		e.errorf(m, "unknown marker")
 	}
@@ -782,4 +791,77 @@ func (e *markerEnv) runCodeAction(m marker) {
 	}
 
 	e.errorf(m, "no action %q, got %q", m.call.args[1].text, titles)
+}
+
+func (e *markerEnv) completionItems(m marker, pattern string) []protocol.CompletionItem {
+	loc, ok := e.locate(m, pattern)
+	if !ok {
+		return nil
+	}
+
+	params := &protocol.CompletionParams{TextDocumentPositionParams: protocol.TextDocumentPositionParams{
+		TextDocument: protocol.TextDocumentIdentifier{URI: loc.uri},
+		Position:     loc.end,
+	}}
+
+	var result *protocol.CompletionList
+	if _, err := e.client.Call(e.ctx, protocol.MethodTextDocumentCompletion, params, &result); err != nil {
+		e.errorf(m, "request failed: %v", err)
+		return nil
+	}
+
+	if result == nil {
+		return nil
+	}
+
+	return result.Items
+}
+
+func (e *markerEnv) runRank(m marker) {
+	if len(m.call.args) != 2 {
+		e.errorf(m, "want rank(pattern, label)")
+		return
+	}
+
+	items := e.completionItems(m, m.call.args[0].text)
+	if len(items) == 0 {
+		e.errorf(m, "no completion items")
+		return
+	}
+
+	sort.SliceStable(items, func(i, j int) bool { return items[i].SortText < items[j].SortText })
+	if items[0].Label != m.call.args[1].text {
+		var top []string
+		for i := 0; i < len(items) && i < 5; i++ {
+			top = append(top, items[i].Label+"="+items[i].SortText)
+		}
+
+		e.errorf(m, "top item %q, want %q (top: %v)", items[0].Label, m.call.args[1].text, top)
+	}
+}
+
+func (e *markerEnv) runSnippet(m marker) {
+	if len(m.call.args) != 3 {
+		e.errorf(m, "want snippet(pattern, label, insertText)")
+		return
+	}
+
+	for _, item := range e.completionItems(m, m.call.args[0].text) {
+		if item.Label != m.call.args[1].text {
+			continue
+		}
+
+		got := item.InsertText
+		if item.TextEdit != nil {
+			got = item.TextEdit.NewText
+		}
+
+		if got != m.call.args[2].text || item.InsertTextFormat != protocol.InsertTextFormatSnippet {
+			e.errorf(m, "insert %q (format %v), want snippet %q", got, item.InsertTextFormat, m.call.args[2].text)
+		}
+
+		return
+	}
+
+	e.errorf(m, "no completion item %q", m.call.args[1].text)
 }

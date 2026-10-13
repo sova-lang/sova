@@ -3,6 +3,7 @@ package compiler
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -100,4 +101,32 @@ func StdPackageExists(name string) bool {
 	}
 
 	return false
+}
+
+func StdPackages() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, base := range stdlibSearchPaths() {
+		entries, err := os.ReadDir(base)
+		if err != nil {
+			continue
+		}
+
+		for _, entry := range entries {
+			name := strings.TrimSuffix(entry.Name(), ".sova")
+			if strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") || seen[name] {
+				continue
+			}
+
+			if !entry.IsDir() && !strings.HasSuffix(entry.Name(), ".sova") {
+				continue
+			}
+
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+
+	sort.Strings(out)
+	return out
 }

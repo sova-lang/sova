@@ -1,0 +1,34 @@
+Completion ranks candidates of the expected type first and offers call snippets, keywords and std imports.
+
+-- main.sova --
+on shared
+
+type Point {
+    x: int
+}
+
+func makePoint(): Point {
+    return new Point()
+}
+
+func count(): int {
+    return 1
+}
+
+func label(p: Point): string {
+    return "p"
+}
+
+func pick(): int {
+    let local = 5
+    let other = "s"
+    print(other)
+    return local //@rank("return ", "local")
+}
+
+func main() {
+    let name = label(makePoint()) //@rank("label(", "makePoint")
+    let fn = makePoint //@snippet("fn = ", "label", "label(${1:p})"), snippet("fn = ", "count", "count()$0")
+    print(name) //@complete("    ", "if", "while", "strings")
+    print(fn)
+}

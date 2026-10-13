@@ -286,11 +286,14 @@ func typeMemberCompletions(c *compiler.CompilerContext, typ ir.TypID, consumerSi
 				continue
 			}
 
-			out = append(out, protocol.CompletionItem{
+			item := protocol.CompletionItem{
 				Label:  f.Name,
 				Kind:   protocol.CompletionItemKindField,
 				Detail: f.Name + ": " + formatType(c.TypeUniverse, f.Type),
-			})
+			}
+
+			setItemType(&item, f.Type)
+			out = append(out, item)
 		}
 
 		for _, m := range ty.Struct.Methods {
@@ -319,16 +322,20 @@ func typeMemberCompletions(c *compiler.CompilerContext, typ ir.TypID, consumerSi
 				}
 			}
 
+			setItemType(&item, m.FuncTyp)
 			out = append(out, item)
 		}
 
 	case ir.TK_Enum:
 		for _, ec := range ty.Enum.Cases {
-			out = append(out, protocol.CompletionItem{
+			item := protocol.CompletionItem{
 				Label:  ec.Name,
 				Kind:   protocol.CompletionItemKindEnumMember,
 				Detail: ty.Enum.Name + "." + ec.Name,
-			})
+			}
+
+			setItemType(&item, typ)
+			out = append(out, item)
 		}
 
 		for _, m := range ty.Enum.Methods {
@@ -349,11 +356,14 @@ func typeMemberCompletions(c *compiler.CompilerContext, typ ir.TypID, consumerSi
 				}
 			}
 
-			out = append(out, protocol.CompletionItem{
+			item := protocol.CompletionItem{
 				Label:  m.Name,
 				Kind:   protocol.CompletionItemKindMethod,
 				Detail: detail,
-			})
+			}
+
+			setItemType(&item, m.FuncTyp)
+			out = append(out, item)
 		}
 
 	case ir.TK_Chan:

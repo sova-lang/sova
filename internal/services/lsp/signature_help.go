@@ -17,26 +17,8 @@ func (s *Server) SignatureHelp(ctx context.Context, params *protocol.SignatureHe
 			return nil, nil
 		}
 
-		cursor := position{line: int(params.Position.Line) + 1, col: runeColumn(c, file, params.Position) + 1}
-
-		var sym *ir.Symbol
-		var activeArg uint32
-		if enclosing := findEnclosingCall(file, cursor); enclosing != nil {
-			if calleeSym := calleeSymbolFor(enclosing.callee); calleeSym != 0 {
-				sym, _ = lookupSymbol(c, calleeSym)
-				activeArg = uint32(enclosing.activeArg)
-			}
-		}
-
-		if sym == nil {
-			if src, ok := snap.ReadFile(params.TextDocument.URI); ok {
-				if hs, ai := signatureHelpFromSource(c, file, src, params.Position); hs != nil {
-					sym = hs
-					activeArg = ai
-				}
-			}
-		}
-
+		src, _ := snap.ReadFile(params.TextDocument.URI)
+		sym, activeArg := activeCallAt(c, file, src, params.Position)
 		if sym == nil {
 			return nil, nil
 		}
@@ -647,4 +629,23 @@ func extractReceiverText(src string, dotPos int) string {
 	}
 
 	return src[start:end]
+}
+
+func activeCallAt(c *compiler.CompilerContext, file *ir.File, src string, pos protocol.Position) (*ir.Symbol, uint32) {
+	cursor := position{line: int(pos.Line) + 1, col: runeColumn(c, file, pos) + 1}
+	if enclosing := findEnclosingCall(file, cursor); enclosing != nil {
+		if calleeSym := calleeSymbolFor(enclosing.callee); calleeSym != 0 {
+			if sym, _ := lookupSymbol(c, calleeSym); sym != nil {
+				return sym, uint32(enclosing.activeArg)
+			}
+		}
+	}
+
+	if src != "" {
+		if sym, active := signatureHelpFromSource(c, file, src, pos); sym != nil {
+			return sym, active
+		}
+	}
+
+	return nil, 0
 }

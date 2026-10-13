@@ -52,6 +52,13 @@ func (s *Server) Completion(ctx context.Context, params *protocol.CompletionPara
 		items = append(items, localScopeCompletions(c, file, params.Position)...)
 	}
 
+	cc := newCompletionContext(c, file, src, params.Position, s.snippetSupport())
+	if ctxKind == completionIdentifier {
+		items = append(items, cc.keywordCompletions()...)
+		items = append(items, cc.stdImportCompletions()...)
+	}
+
+	items = cc.finalize(items)
 	applyWordReplaceRange(items, src, params.Position, ctxKind)
 	return &protocol.CompletionList{Items: items, IsIncomplete: false}, nil
 }
@@ -123,4 +130,10 @@ func dedupeCompletionItems(items []protocol.CompletionItem) []protocol.Completio
 	}
 
 	return out
+}
+
+func (s *Server) snippetSupport() bool {
+	caps := s.session.ClientCapabilities()
+	return caps.TextDocument != nil && caps.TextDocument.Completion != nil &&
+		caps.TextDocument.Completion.CompletionItem != nil && caps.TextDocument.Completion.CompletionItem.SnippetSupport
 }

@@ -272,11 +272,14 @@ func localScopeCompletions(c *compiler.CompilerContext, file *ir.File, pos proto
 			detail += ": " + formatTypeFromRef(p.Type)
 		}
 
-		items = append(items, protocol.CompletionItem{
+		item := protocol.CompletionItem{
 			Label:  p.Name.Name,
 			Kind:   protocol.CompletionItemKindVariable,
 			Detail: detail,
-		})
+		}
+
+		setItemType(&item, symbolType(c, p.Name.Sym))
+		items = append(items, item)
 	}
 
 	collectLocalDecls(c, enc.Body, cursor, &items)
@@ -295,6 +298,7 @@ func findEnclosingFunc(file *ir.File, cursor position) *funcShape {
 type funcShape struct {
 	Params []*ir.FuncParam
 	Body   *ir.BlockStmt
+	Return *ir.TypeRef
 }
 
 func walkForEnclosingFunc(s ir.Stmt, cursor position, out **funcShape) {
@@ -305,7 +309,7 @@ func walkForEnclosingFunc(s ir.Stmt, cursor position, out **funcShape) {
 	switch n := s.(type) {
 	case *ir.FuncDeclStmt:
 		if n.Body != nil && cursor.inSpan(n.Body.Span()) {
-			*out = &funcShape{Params: n.Params, Body: n.Body}
+			*out = &funcShape{Params: n.Params, Body: n.Body, Return: n.ReturnType}
 
 			for _, ss := range ir.BlockStmts(n.Body) {
 				walkForEnclosingFunc(ss, cursor, out)
@@ -319,7 +323,7 @@ func walkForEnclosingFunc(s ir.Stmt, cursor position, out **funcShape) {
 			}
 
 			if m.Func.Body != nil && cursor.inSpan(m.Func.Body.Span()) {
-				*out = &funcShape{Params: m.Func.Params, Body: m.Func.Body}
+				*out = &funcShape{Params: m.Func.Params, Body: m.Func.Body, Return: m.Func.ReturnType}
 
 				for _, ss := range ir.BlockStmts(m.Func.Body) {
 					walkForEnclosingFunc(ss, cursor, out)
@@ -605,11 +609,15 @@ func builtinIdentifiers(c *compiler.CompilerContext, pkg *ir.PackageContext) []p
 			}
 		}
 
-		out = append(out, protocol.CompletionItem{
+		item := protocol.CompletionItem{
 			Label:  name,
 			Kind:   protocol.CompletionItemKindFunction,
 			Detail: detail,
-		})
+		}
+
+		setItemType(&item, sym.Typ)
+		setItemTier(&item, tierBuiltin)
+		out = append(out, item)
 	}
 
 	return out
@@ -733,7 +741,6 @@ func funcCompletion(c *compiler.CompilerContext, fn *ir.FuncDeclStmt) protocol.C
 		detail += ": " + formatTypeFromRef(fn.ReturnType)
 	}
 
-	_ = c
 	item := protocol.CompletionItem{
 		Label:  fn.Name.Name,
 		Kind:   protocol.CompletionItemKindFunction,
@@ -741,6 +748,7 @@ func funcCompletion(c *compiler.CompilerContext, fn *ir.FuncDeclStmt) protocol.C
 	}
 
 	attachDocToCompletionItem(&item, fn.GetDoc())
+	setItemType(&item, symbolType(c, fn.Name.Sym))
 	return item
 }
 
@@ -770,6 +778,7 @@ func varCompletions(c *compiler.CompilerContext, vd *ir.VarDeclStmt) []protocol.
 		}
 
 		attachDocToCompletionItem(&item, vd.GetDoc())
+		setItemType(&item, symbolType(c, tgt.Name.Sym))
 		out = append(out, item)
 	}
 
