@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -187,4 +188,69 @@ func TestCachedParseReplaysSyntaxErrors(t *testing.T) {
 			t.Fatalf("run %d: syntax error not reported", i)
 		}
 	}
+}
+
+func TestEmptyFileDoesNotPanicTheVisitor(t *testing.T) {
+	for _, content := range []string{"", "\n\n", "// only a comment\n"} {
+		c := New()
+		c.AddSource("empty.sova", content)
+		for _, d := range c.Diag.Diagnostics() {
+			if d.DiagnosticCode == diag.ErrVisitorPanic || d.DiagnosticCode == diag.ErrPreparsingFailed {
+				t.Fatalf("%q: %s", content, d.Msg)
+			}
+		}
+	}
+}
+
+func TestSubpackageImportResolvesRegardlessOfOrder(t *testing.T) {
+	loader := func(c *CompilerContext, pkgPath string) error {
+		if IsStdImport(pkgPath) {
+			return nil
+		}
+
+		if pkgPath != "dep" {
+			return fmt.Errorf("import %q: package not found", pkgPath)
+		}
+
+		c.AddSource("dep/a.sova", "package dep on shared\n\nfunc a(): int {\n    return 1\n}\n")
+		c.AddSource("dep/client/b.sova", "package dep/client on shared\n\nfunc b(): int {\n    return 2\n}\n")
+		return nil
+	}
+
+	for i := 0; i < 25; i++ {
+		c := New()
+		c.Loader = loader
+		c.AddSource("app/main.sova", "package app on shared\n\nimport \"dep/client\"\nimport \"dep\"\n\nfunc main() {}\n")
+		_ = c.Check()
+		for _, d := range c.Diag.Diagnostics() {
+			if d.DiagnosticCode == diag.ErrImportNotResolved {
+				t.Fatalf("run %d: %s", i, d.Msg)
+			}
+		}
+
+		if _, ok := c.Packages["dep/client"]; !ok {
+			t.Fatalf("run %d: dep/client not loaded", i)
+		}
+	}
+}
+
+func TestMissingImportIsReportedAtTheImport(t *testing.T) {
+	c := New()
+	c.Loader = func(c *CompilerContext, pkgPath string) error {
+		if IsStdImport(pkgPath) {
+			return nil
+		}
+
+		return fmt.Errorf("import %q: package not found", pkgPath)
+	}
+
+	c.AddSource("app/main.sova", "package app on shared\n\nimport \"nowhere\"\n\nfunc main() {}\n")
+	_ = c.Check()
+	for _, d := range c.Diag.Diagnostics() {
+		if d.DiagnosticCode == diag.ErrImportNotResolved && d.S.StartLn == 3 {
+			return
+		}
+	}
+
+	t.Fatalf("want ErrImportNotResolved on line 3, got %v", c.Diag.Diagnostics())
 }

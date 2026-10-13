@@ -150,6 +150,7 @@ func (c *CompilerContext) Check() error {
 }
 
 func (c *CompilerContext) resolveImports() error {
+	failures := map[string]error{}
 	for {
 		if err := c.Interrupted(); err != nil {
 			return err
@@ -180,7 +181,8 @@ func (c *CompilerContext) resolveImports() error {
 
 					if !handled && c.Loader != nil {
 						if err := c.Loader(c, key); err != nil {
-							return err
+							failures[key] = err
+							continue
 						}
 					}
 
@@ -196,7 +198,51 @@ func (c *CompilerContext) resolveImports() error {
 		}
 	}
 
+	c.reportUnresolvedImports(failures)
 	return nil
+}
+
+func (c *CompilerContext) reportUnresolvedImports(failures map[string]error) {
+	if len(failures) == 0 {
+		return
+	}
+
+	var stmts []*ir.ImportStmt
+	for _, pkg := range c.Packages {
+		for _, f := range pkg.Files {
+			if f.Hir == nil {
+				continue
+			}
+
+			for _, st := range f.Hir.Statements {
+				imp, ok := st.(*ir.ImportStmt)
+				if !ok {
+					continue
+				}
+
+				if _, loaded := c.Packages[imp.Path.String()]; loaded {
+					continue
+				}
+
+				if _, failed := failures[imp.Path.String()]; failed {
+					stmts = append(stmts, imp)
+				}
+			}
+		}
+	}
+
+	sort.Slice(stmts, func(i, j int) bool {
+		a, b := stmts[i].Span(), stmts[j].Span()
+		if a.File != b.File {
+			return a.File < b.File
+		}
+
+		return a.StartLn < b.StartLn
+	})
+
+	for _, imp := range stmts {
+		c.Diag.Report(diag.ErrImportNotResolved, imp.Span(), failures[imp.Path.String()].Error())
+	}
 }
 
 func (c *CompilerContext) runPipeline(pipeline []string) error {
