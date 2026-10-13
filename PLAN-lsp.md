@@ -68,10 +68,17 @@ Open:
 - Code lens on wired functions: endpoint plus the number of callers on the other side.
 - Semantic token modifiers per declaring side.
 
+## Phase E - Remaining parity items - DONE (branch `lsp`)
+
+- **Cross-side references require `wire`** (compiler pass `check_sides`, `ErrCrossSideReference`). Using a plain backend function or variable from a frontend file (or the other way round) is an error; shared declarations and wired ones (including `wire { ... }` groups) are fine. No false positives on seven real projects. Quick fix inserts `wire` at the declaration, adding the type annotation that wired variables need.
+- **Semantic token deltas** (`semanticTokens/full/delta`, single prefix/suffix edit per result id).
+- **`completionItem/resolve`**: documentation is stashed server-side and filled on resolve.
+- **Pull diagnostics** (`textDocument/diagnostic`, 3.17): advertised only when the client supports it; open documents are then pulled (with `unchanged` reports) and cleared from push, other files stay pushed, `workspace/diagnostic/refresh` after every full check.
+- **Progress**: `window/workDoneProgress` for the initial workspace load.
+- **Refactorings**: extract to function (free locals become parameters, later-used declarations become (tuple) results; refuses selections with `return`/`break`/`continue`/`guard` or writes to outer variables) and extract to variable (refuses positions where hoisting changes evaluation order). Every offered edit is compiled on a probe snapshot first and only offered if it introduces no errors, the same check rename uses.
+
 ## Open
 
-- **Cross-side calls without `wire`.** A frontend file calling a plain backend function gets no diagnostic today. A compiler check (plus a "make it `wire`" quick fix) needs a language decision first.
-- Semantic tokens delta, pull diagnostics, `completionItem/resolve`, progress reporting, extract-to-function.
 - Warm checks on larger projects (~28 ms) are dominated by rebuilding HIR and the passes; see Phase B.
 - The VS Code extension changes are type-checked and bundled but not yet exercised in a running editor.
 
