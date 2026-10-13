@@ -12,6 +12,8 @@ import (
 	"go.lsp.dev/protocol"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+
+	"sova/internal/services/compiler"
 )
 
 type Server struct {
@@ -30,6 +32,9 @@ type Server struct {
 	publishedURIs    map[string]struct{}
 	diagnosticsDelay time.Duration
 	diagnosticsDone  func(snapshotID int64)
+
+	parseCache *compiler.ParseCache
+	files      *fileCache
 
 	terminate func(code int)
 }
@@ -53,6 +58,8 @@ func newServer(conn jsonrpc2.Conn, logger *zap.Logger) *Server {
 		client:           protocol.ClientDispatcher(conn, logger.Named("client")),
 		terminate:        defaultTerminate,
 		diagnosticsDelay: defaultDiagnosticsDelay,
+		parseCache:       compiler.NewParseCache(),
+		files:            newFileCache(),
 	}
 
 	srv.session = NewSession(srv.client, logger.Named("session"))

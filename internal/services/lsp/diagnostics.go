@@ -3,7 +3,6 @@ package lsp
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +47,7 @@ func (s *Server) publishParseDiagnostics(ctx context.Context, snap *Snapshot, u 
 	}
 
 	c := compiler.New()
+	c.ParseCache = s.parseCache
 	c.AddSource(path, text)
 	mapper := NewMapper(text)
 	var items []protocol.Diagnostic
@@ -190,6 +190,11 @@ func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerConte
 
 	c := compiler.New()
 	c.SetContext(snap.Context())
+	if s.parseCache != nil {
+		s.parseCache.Sweep()
+		c.ParseCache = s.parseCache
+	}
+
 	c.SetBuildConfig("build_config", lspBuildConfig{root: root})
 	if root != "" {
 
@@ -239,7 +244,7 @@ func (s *Server) collectSources(snap *Snapshot, root string) map[string]string {
 	out := map[string]string{}
 
 	if root != "" {
-		walkSovaTree(root, out, true)
+		s.files.walk(root, out, true)
 		depsRoot := filepath.Join(root, ".sova", "deps")
 		if entries, err := os.ReadDir(depsRoot); err == nil {
 			for _, e := range entries {
@@ -250,7 +255,7 @@ func (s *Server) collectSources(snap *Snapshot, root string) map[string]string {
 				}
 
 				if info, err := os.Stat(path); err == nil && info.IsDir() {
-					walkSovaTree(path, out, false)
+					s.files.walk(path, out, false)
 				}
 			}
 		}
@@ -282,42 +287,6 @@ func (s *Server) collectSources(snap *Snapshot, root string) map[string]string {
 	}
 
 	return out
-}
-
-func walkSovaTree(root string, out map[string]string, skipHidden bool) {
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-
-		if d.IsDir() {
-			if skipHidden && path != root {
-				name := d.Name()
-				if strings.HasPrefix(name, ".") {
-					return fs.SkipDir
-				}
-			}
-
-			return nil
-		}
-
-		if !strings.HasSuffix(path, ".sova") {
-			return nil
-		}
-
-		resolved, err := filepath.EvalSymlinks(path)
-		if err == nil {
-			path = resolved
-		}
-
-		data, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return nil
-		}
-
-		out[path] = string(data)
-		return nil
-	})
 }
 
 func (s *Server) bucketDiagnosticsByURI(c *compiler.CompilerContext, root string, items []diag.Diagnostic) map[uri.URI][]protocol.Diagnostic {
