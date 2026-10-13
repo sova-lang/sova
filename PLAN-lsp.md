@@ -10,11 +10,26 @@ Reference checkout: gopls (`golang.org/x/tools/gopls`). File paths below are rel
 - **UTF-16 mapping** (`mapper.go`, `mapper_cache.go`). Byte offsets and rune columns internally, UTF-16 only at the protocol edge, mappers cached per compile result. Mirrors `protocol/mapper.go`. Compiler fix: span end columns are rune-based and syntax error columns are 1-based.
 - **Marker tests** (`marker_test.go`, `testdata/markers/`). txtar workspaces with `//@hover`, `def`, `refs`, `diag`, `complete`, `loc` markers; strict about unclaimed errors. Mirrors `test/marker`.
 
-## Phase B - Speed: caching
+## Phase B - Speed: caching - DONE (branch `lsp`)
 
-1. Memoized file reads + overlays keyed by content hash (`cache/fs_memoized.go`, `cache/fs_overlay.go`). Today every compile walks and re-reads the workspace and `.sova/deps`.
-2. Parse cache keyed by `(path, hash)` (`cache/parse_cache.go`). Blocker: HIR node IDs come from the global `NodeAlloc`, so reusing HIR across compiles needs per-file ID ranges or an ID rebase.
-3. Per-package check results reused across snapshots, stdlib and deps checked once and frozen (`cache/check.go`, `packageHandle`, `localPackageKey`). This is the main win for large projects and needs the symbol/type tables to be shareable read-only.
+Profiling (`BenchmarkCompileWorkspace*` in `internal/services/lsp/compile_bench_test.go`, workspace `testsuite/lang`) showed ~95% of a compile in ANTLR parsing, ~2% in the check passes, ~1% in file reads. Per-package check reuse (gopls `cache/check.go`) is therefore not worth its cost yet; parse reuse is.
+
+- **Parse cache** (`compiler.ParseCache`). ANTLR parse tree, token stream and syntax diagnostics keyed by `(filename, content)`; a hit re-runs only the HIR visitor, so every compile still gets fresh HIR and fresh IDs from its own allocators. Entries unused for two compiles are swept. Shared between the full check and the fast parse-diagnostics phase.
+- **Two-stage parsing** (`compiler.parseSource`). SLL first with a silent error counter, full LL only when SLL reports a syntax error. `TestTwoStageParseMatchesFullLL` asserts identical trees for every `.sova` in the repo (also verified once on 118 files from other Sova projects). go.lsp.dev's ANTLR `BailErrorStrategy` cannot be used: generated rules clear the error with `SetError(nil)`.
+- **File cache** (`lsp.fileCache`). Workspace and `.sova/deps` contents reused by `(mtime, size)`.
+- **Grammar**: composable bodies are an optional suffix of `FuncCallExpr` instead of a separate `ComposableCallExpr` alternative, so the parser no longer re-scans every argument list to look for a trailing `{`. HIR verified identical on 174 files.
+
+| testsuite/lang | before | after |
+| --- | --- | --- |
+| compile, warm cache | 50 ms | 2.1 ms |
+| compile, cold | 50 ms | 12.4 ms |
+| allocations per compile | 930k | 16k |
+
+Open:
+
+- **SLL mispredictions.** `exprStmt: expr '(' funcArgList? ')'` duplicates `FuncCallExpr`, so for `a.b()` followed by another statement SLL cannot tell whose `(` it is and falls back to LL (e.g. a 37 KB view file: 264 ms, LL alone ~250 ms). Fixing it means turning call statements into `expr` + a visitor check, which changes edge cases (`foo()` followed by a block on the next line would become a composable call). Needs a deliberate grammar decision.
+- **Huge generated deps** (browserx `html.sova` 7 MB: ~10 s, `svg.sova` ~5 s) are parsed once per server start. Surviving restarts needs an on-disk cache (gopls `filecache`) of a serialisable form (HIR with relocatable IDs).
+- Check passes become the next cost once parsing is cached; per-package reuse needs shareable symbol/type tables (gopls `cache/check.go`, `packageHandle`).
 
 ## Phase C - Correctness and indexes
 
