@@ -540,10 +540,6 @@ func (v *BaseSovaVisitor) VisitSliceRangeExpr(ctx *SliceRangeExprContext) interf
 	return v.VisitChildren(ctx)
 }
 
-func (v *BaseSovaVisitor) VisitComposableCallExpr(ctx *ComposableCallExprContext) interface{} {
-	return v.VisitChildren(ctx)
-}
-
 func (v *BaseSovaVisitor) VisitFuncLiteralExpr(ctx *FuncLiteralExprContext) interface{} {
 	return v.VisitChildren(ctx)
 }
@@ -633,6 +629,10 @@ func (v *BaseSovaVisitor) VisitMulBinaryExpr(ctx *MulBinaryExprContext) interfac
 }
 
 func (v *BaseSovaVisitor) VisitGroupedExpr(ctx *GroupedExprContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseSovaVisitor) VisitComposableBody(ctx *ComposableBodyContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 

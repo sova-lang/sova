@@ -819,12 +819,6 @@ func (s *BaseSovaListener) EnterSliceRangeExpr(ctx *SliceRangeExprContext) {}
 // ExitSliceRangeExpr is called when production SliceRangeExpr is exited.
 func (s *BaseSovaListener) ExitSliceRangeExpr(ctx *SliceRangeExprContext) {}
 
-// EnterComposableCallExpr is called when production ComposableCallExpr is entered.
-func (s *BaseSovaListener) EnterComposableCallExpr(ctx *ComposableCallExprContext) {}
-
-// ExitComposableCallExpr is called when production ComposableCallExpr is exited.
-func (s *BaseSovaListener) ExitComposableCallExpr(ctx *ComposableCallExprContext) {}
-
 // EnterFuncLiteralExpr is called when production FuncLiteralExpr is entered.
 func (s *BaseSovaListener) EnterFuncLiteralExpr(ctx *FuncLiteralExprContext) {}
 
@@ -962,6 +956,12 @@ func (s *BaseSovaListener) EnterGroupedExpr(ctx *GroupedExprContext) {}
 
 // ExitGroupedExpr is called when production GroupedExpr is exited.
 func (s *BaseSovaListener) ExitGroupedExpr(ctx *GroupedExprContext) {}
+
+// EnterComposableBody is called when production composableBody is entered.
+func (s *BaseSovaListener) EnterComposableBody(ctx *ComposableBodyContext) {}
+
+// ExitComposableBody is called when production composableBody is exited.
+func (s *BaseSovaListener) ExitComposableBody(ctx *ComposableBodyContext) {}
 
 // EnterFuncArgList is called when production funcArgList is entered.
 func (s *BaseSovaListener) EnterFuncArgList(ctx *FuncArgListContext) {}

@@ -407,9 +407,6 @@ type SovaListener interface {
 	// EnterSliceRangeExpr is called when entering the SliceRangeExpr production.
 	EnterSliceRangeExpr(c *SliceRangeExprContext)
 
-	// EnterComposableCallExpr is called when entering the ComposableCallExpr production.
-	EnterComposableCallExpr(c *ComposableCallExprContext)
-
 	// EnterFuncLiteralExpr is called when entering the FuncLiteralExpr production.
 	EnterFuncLiteralExpr(c *FuncLiteralExprContext)
 
@@ -478,6 +475,9 @@ type SovaListener interface {
 
 	// EnterGroupedExpr is called when entering the GroupedExpr production.
 	EnterGroupedExpr(c *GroupedExprContext)
+
+	// EnterComposableBody is called when entering the composableBody production.
+	EnterComposableBody(c *ComposableBodyContext)
 
 	// EnterFuncArgList is called when entering the funcArgList production.
 	EnterFuncArgList(c *FuncArgListContext)
@@ -956,9 +956,6 @@ type SovaListener interface {
 	// ExitSliceRangeExpr is called when exiting the SliceRangeExpr production.
 	ExitSliceRangeExpr(c *SliceRangeExprContext)
 
-	// ExitComposableCallExpr is called when exiting the ComposableCallExpr production.
-	ExitComposableCallExpr(c *ComposableCallExprContext)
-
 	// ExitFuncLiteralExpr is called when exiting the FuncLiteralExpr production.
 	ExitFuncLiteralExpr(c *FuncLiteralExprContext)
 
@@ -1027,6 +1024,9 @@ type SovaListener interface {
 
 	// ExitGroupedExpr is called when exiting the GroupedExpr production.
 	ExitGroupedExpr(c *GroupedExprContext)
+
+	// ExitComposableBody is called when exiting the composableBody production.
+	ExitComposableBody(c *ComposableBodyContext)
 
 	// ExitFuncArgList is called when exiting the funcArgList production.
 	ExitFuncArgList(c *FuncArgListContext)

@@ -239,9 +239,8 @@ assignmentTarget : softId
 
 expr : softId genericArgs '(' funcArgList? ')'                          #GenericFuncCallExpr
      | pkgIdent                                                         #IdExpr
-     | expr '(' funcArgList? ')' LBRACE composableChild* RBRACE         #ComposableCallExpr
      | expr '::' LT typeAnnot (',' typeAnnot)* GT '(' funcArgList? ')'  #TurbofishCallExpr
-     | expr '(' funcArgList? ')'                                        #FuncCallExpr
+     | expr '(' funcArgList? ')' composableBody?                        #FuncCallExpr
      | expr ('.' softId)+                                               #FieldAccessExpr
      | expr LBRACK expr? ':' expr? RBRACK                               #SliceRangeExpr
      | expr LBRACK expr RBRACK                                          #IndexExpr
@@ -272,6 +271,8 @@ expr : softId genericArgs '(' funcArgList? ')'                          #Generic
      | 'chan' '<' type '>' '(' expr? ')'                                #ChanInitExpr
      | '@'                                                              #SessionExpr
      ;
+
+composableBody : LBRACE composableChild* RBRACE;
 
 funcArgList : funcArg (',' funcArg)*;
 funcArg : (softId ':')? expr;
@@ -446,4 +447,4 @@ SEMI : ';' -> skip;
 DOC_BLOCK_COMMENT : '/**' .*? '*/' -> channel(HIDDEN);
 MULTI_COMMENT : '/*' .*? '*/' -> skip;
 DOC_COMMENT : '///' ~[\r\n]* -> channel(HIDDEN);
-COMMENT : '//' ~[\r\n]* -> skip;
+COMMENT : '//' ~[\r\n]* -> skip;

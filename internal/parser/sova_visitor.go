@@ -407,9 +407,6 @@ type SovaVisitor interface {
 	// Visit a parse tree produced by SovaParser#SliceRangeExpr.
 	VisitSliceRangeExpr(ctx *SliceRangeExprContext) interface{}
 
-	// Visit a parse tree produced by SovaParser#ComposableCallExpr.
-	VisitComposableCallExpr(ctx *ComposableCallExprContext) interface{}
-
 	// Visit a parse tree produced by SovaParser#FuncLiteralExpr.
 	VisitFuncLiteralExpr(ctx *FuncLiteralExprContext) interface{}
 
@@ -478,6 +475,9 @@ type SovaVisitor interface {
 
 	// Visit a parse tree produced by SovaParser#GroupedExpr.
 	VisitGroupedExpr(ctx *GroupedExprContext) interface{}
+
+	// Visit a parse tree produced by SovaParser#composableBody.
+	VisitComposableBody(ctx *ComposableBodyContext) interface{}
 
 	// Visit a parse tree produced by SovaParser#funcArgList.
 	VisitFuncArgList(ctx *FuncArgListContext) interface{}

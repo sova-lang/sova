@@ -2316,12 +2316,8 @@ func (v *HirVisitor) VisitRangeExpr(ctx *parser.RangeExprContext) any {
 
 func (v *HirVisitor) VisitFuncCallExpr(ctx *parser.FuncCallExprContext) any {
 	callee := v.Visit(ctx.Expr()).(Expr)
-	fc := &FuncCallExpr{
-		node:     v.mkNode(ctx),
-		exprBase: exprBase{},
-		Callee:   callee,
-	}
-
+	n := v.mkNode(ctx)
+	var args []FuncCallArg
 	if ctx.FuncArgList() != nil {
 		for _, argCtx := range ctx.FuncArgList().AllFuncArg() {
 			var argName string
@@ -2330,14 +2326,26 @@ func (v *HirVisitor) VisitFuncCallExpr(ctx *parser.FuncCallExprContext) any {
 			}
 
 			argExpr := v.Visit(argCtx.Expr()).(Expr)
-			fc.Args = append(fc.Args, FuncCallArg{
-				Name: argName,
-				Expr: argExpr,
-			})
+			args = append(args, FuncCallArg{Name: argName, Expr: argExpr})
 		}
 	}
 
-	return fc
+	body := ctx.ComposableBody()
+	if body == nil {
+		return &FuncCallExpr{node: n, exprBase: exprBase{}, Callee: callee, Args: args}
+	}
+
+	cc := &ComposableCallExpr{node: n, exprBase: exprBase{}, Callee: callee, Args: args}
+	for _, childCtx := range body.AllComposableChild() {
+		child, ok := v.buildComposableChild(childCtx)
+		if !ok {
+			continue
+		}
+
+		cc.Children = append(cc.Children, child)
+	}
+
+	return cc
 }
 
 func (v *HirVisitor) VisitTurbofishCallExpr(ctx *parser.TurbofishCallExprContext) any {
@@ -2524,38 +2532,6 @@ func (v *HirVisitor) buildGenericParamDecl(ctx parser.IGenericParamContext) Type
 	}
 
 	return decl
-}
-
-func (v *HirVisitor) VisitComposableCallExpr(ctx *parser.ComposableCallExprContext) any {
-	callee := v.Visit(ctx.Expr()).(Expr)
-	cc := &ComposableCallExpr{
-		node:     v.mkNode(ctx),
-		exprBase: exprBase{},
-		Callee:   callee,
-	}
-
-	if ctx.FuncArgList() != nil {
-		for _, argCtx := range ctx.FuncArgList().AllFuncArg() {
-			var argName string
-			if argCtx.SoftId() != nil {
-				argName = argCtx.SoftId().GetText()
-			}
-
-			argExpr := v.Visit(argCtx.Expr()).(Expr)
-			cc.Args = append(cc.Args, FuncCallArg{Name: argName, Expr: argExpr})
-		}
-	}
-
-	for _, childCtx := range ctx.AllComposableChild() {
-		child, ok := v.buildComposableChild(childCtx)
-		if !ok {
-			continue
-		}
-
-		cc.Children = append(cc.Children, child)
-	}
-
-	return cc
 }
 
 func (v *HirVisitor) buildComposableChild(ctx parser.IComposableChildContext) (ComposableChild, bool) {
