@@ -144,6 +144,9 @@ func (v *HirVisitor) nid() NodeID { return NodeID(v.nodeAlloc.Next()) }
 func (v *HirVisitor) spanFromCtx(ctx antlr.ParserRuleContext) diag.TextSpan {
 	s := ctx.GetStart()
 	e := ctx.GetStop()
+	if e == nil {
+		e = s
+	}
 
 	startCol := s.GetColumn() + 1
 	endCol := e.GetColumn() + 1 + utf8.RuneCountInString(e.GetText())
