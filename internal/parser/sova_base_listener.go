@@ -711,12 +711,6 @@ func (s *BaseSovaListener) EnterGenericFuncCallExprStmt(ctx *GenericFuncCallExpr
 // ExitGenericFuncCallExprStmt is called when production GenericFuncCallExprStmt is exited.
 func (s *BaseSovaListener) ExitGenericFuncCallExprStmt(ctx *GenericFuncCallExprStmtContext) {}
 
-// EnterFuncCallExprStmt is called when production FuncCallExprStmt is entered.
-func (s *BaseSovaListener) EnterFuncCallExprStmt(ctx *FuncCallExprStmtContext) {}
-
-// ExitFuncCallExprStmt is called when production FuncCallExprStmt is exited.
-func (s *BaseSovaListener) ExitFuncCallExprStmt(ctx *FuncCallExprStmtContext) {}
-
 // EnterPrefixUnaryExprStmt is called when production PrefixUnaryExprStmt is entered.
 func (s *BaseSovaListener) EnterPrefixUnaryExprStmt(ctx *PrefixUnaryExprStmtContext) {}
 
@@ -752,6 +746,12 @@ func (s *BaseSovaListener) EnterAssignmentExprStmt(ctx *AssignmentExprStmtContex
 
 // ExitAssignmentExprStmt is called when production AssignmentExprStmt is exited.
 func (s *BaseSovaListener) ExitAssignmentExprStmt(ctx *AssignmentExprStmtContext) {}
+
+// EnterCallExprStmt is called when production CallExprStmt is entered.
+func (s *BaseSovaListener) EnterCallExprStmt(ctx *CallExprStmtContext) {}
+
+// ExitCallExprStmt is called when production CallExprStmt is exited.
+func (s *BaseSovaListener) ExitCallExprStmt(ctx *CallExprStmtContext) {}
 
 // EnterAssignmentTarget is called when production assignmentTarget is entered.
 func (s *BaseSovaListener) EnterAssignmentTarget(ctx *AssignmentTargetContext) {}

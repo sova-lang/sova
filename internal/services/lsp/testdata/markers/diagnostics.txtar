@@ -13,3 +13,9 @@ on shared
 func broken() {
     let = 1 //@diag("= 1", "")
 }
+-- statement.sova --
+on shared
+
+func statements(a: int) {
+    a + 1 //@diag("a + 1", "cannot be used as a statement")
+}

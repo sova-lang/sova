@@ -468,10 +468,6 @@ func (v *BaseSovaVisitor) VisitGenericFuncCallExprStmt(ctx *GenericFuncCallExprS
 	return v.VisitChildren(ctx)
 }
 
-func (v *BaseSovaVisitor) VisitFuncCallExprStmt(ctx *FuncCallExprStmtContext) interface{} {
-	return v.VisitChildren(ctx)
-}
-
 func (v *BaseSovaVisitor) VisitPrefixUnaryExprStmt(ctx *PrefixUnaryExprStmtContext) interface{} {
 	return v.VisitChildren(ctx)
 }
@@ -493,6 +489,10 @@ func (v *BaseSovaVisitor) VisitIndexAssignmentExprStmt(ctx *IndexAssignmentExprS
 }
 
 func (v *BaseSovaVisitor) VisitAssignmentExprStmt(ctx *AssignmentExprStmtContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseSovaVisitor) VisitCallExprStmt(ctx *CallExprStmtContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 

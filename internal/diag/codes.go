@@ -9,6 +9,7 @@ var (
 	ErrUnexpectedToken = templateErr(CategorySyntax, "Unexpected token: %s")
 	ErrInvalidOperator = templateErr(CategorySyntax, "Invalid operator: %s")
 	ErrInvalidLiteral  = templateErr(CategorySyntax, "Invalid literal: %s, expected %s")
+	ErrNotAStatement   = templateErr(CategorySyntax, "Expression cannot be used as a statement; only calls, assignments and increments can")
 
 	ErrRedeclaration                  = templateErr(CategorySemantic, "Could not declare symbol %s in scope %d: already declared!")
 	ErrUndeclaredSymbol               = templateErr(CategorySemantic, "Undeclared symbol: %s")

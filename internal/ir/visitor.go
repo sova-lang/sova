@@ -1948,46 +1948,16 @@ func (v *HirVisitor) VisitAssignmentTarget(ctx *parser.AssignmentTargetContext) 
 	return target
 }
 
-func (v *HirVisitor) VisitFuncCallExprStmt(ctx *parser.FuncCallExprStmtContext) any {
-	if ctx.Expr() == nil {
-		return &FuncCallExpr{node: v.mkNode(ctx)}
-	}
-
-	visited := v.Visit(ctx.Expr())
-	callee, _ := visited.(Expr)
-	fc := &FuncCallExpr{
-		node:     v.mkNode(ctx),
-		exprBase: exprBase{},
-		Callee:   callee,
-	}
-
-	if ctx.FuncArgList() != nil {
-		for _, argCtx := range ctx.FuncArgList().AllFuncArg() {
-			var argName string
-			if argCtx.SoftId() != nil {
-				argName = argCtx.SoftId().GetText()
-			}
-
-			exprCtx := argCtx.Expr()
-			if exprCtx == nil {
-				continue
-			}
-
-			argExpr, ok := v.Visit(exprCtx).(Expr)
-			if !ok || argExpr == nil {
-				continue
-			}
-
-			fc.Args = append(fc.Args, FuncCallArg{
-				Name: argName,
-				Expr: argExpr,
-			})
-		}
+func (v *HirVisitor) VisitCallExprStmt(ctx *parser.CallExprStmtContext) any {
+	call, ok := v.Visit(ctx.Expr()).(*FuncCallExpr)
+	if !ok {
+		v.diag.Report(diag.ErrNotAStatement, v.spanFromCtx(ctx))
+		call = &FuncCallExpr{node: v.mkNode(ctx)}
 	}
 
 	return &ExprStmt{
 		node: v.mkNode(ctx),
-		Expr: fc,
+		Expr: call,
 	}
 }
 

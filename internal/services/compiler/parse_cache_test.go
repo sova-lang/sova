@@ -9,6 +9,8 @@ import (
 
 	"github.com/antlr4-go/antlr/v4"
 
+	"sova/internal/diag"
+	"sova/internal/ir"
 	"sova/internal/parser"
 )
 
@@ -20,6 +22,96 @@ func parseLL(content string) string {
 	p.RemoveErrorListeners()
 	tree := p.File()
 	return tree.ToStringTree(nil, p)
+}
+
+func sllErrors(content string) int {
+	lexer := parser.NewSovaLexer(antlr.NewInputStream(content))
+	lexer.RemoveErrorListeners()
+	tokens := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
+	counter := &syntaxErrorCounter{DefaultErrorListener: antlr.NewDefaultErrorListener()}
+	p := parser.NewSovaParser(tokens)
+	p.RemoveErrorListeners()
+	p.AddErrorListener(counter)
+	p.GetInterpreter().SetPredictionMode(antlr.PredictionModeSLL)
+	p.File()
+	return counter.count
+}
+
+func TestSLLHandlesCallsBeforeBlocks(t *testing.T) {
+	bodies := []string{
+		"if ok() {\n g()\n}",
+		"if a.ok(x) {\n g()\n} else if b() {\n h()\n}",
+		"while more() {\n g()\n}",
+		"for x in keys(m) {\n g(x)\n}",
+		"for x in 0..count() {\n g(x)\n}",
+		"switch kind() {\ncase 1:\n g()\n}",
+		"g()\nh(1)\nm.n()",
+		"if ok() {\n return Div() {\n Text(\"x\")\n }\n}",
+	}
+
+	for _, body := range bodies {
+		src := "on shared\n\nfunc f() {\n" + body + "\n}\n"
+		if n := sllErrors(src); n > 0 {
+			t.Errorf("%q: SLL reported %d errors", body, n)
+		}
+	}
+}
+
+func TestComposableBodyAfterReturnSurvivesConditions(t *testing.T) {
+	c := New()
+	c.AddSource("view.sova", "on frontend\n\nfunc view() {\n    if ready() {\n        return Div() {\n            Text(\"x\")\n        }\n    }\n}\n")
+	if c.Diag.Errored() {
+		t.Fatalf("unexpected diagnostics: %v", c.Diag.Diagnostics())
+	}
+
+	var fn *ir.FuncDeclStmt
+	for _, pkg := range c.Packages {
+		for _, f := range pkg.Files {
+			if f.Filename != "view.sova" {
+				continue
+			}
+
+			for _, st := range f.Hir.Statements {
+				if decl, ok := st.(*ir.FuncDeclStmt); ok {
+					fn = decl
+				}
+			}
+		}
+	}
+
+	if fn == nil || len(fn.Body.Stmts) != 1 {
+		t.Fatalf("want one statement in view(), got %+v", fn)
+	}
+
+	ifStmt, ok := fn.Body.Stmts[0].(*ir.IfStmt)
+	if !ok {
+		t.Fatalf("want IfStmt, got %T", fn.Body.Stmts[0])
+	}
+
+	if _, ok := ifStmt.Cond.(*ir.FuncCallExpr); !ok {
+		t.Fatalf("condition should be a plain call, got %T", ifStmt.Cond)
+	}
+
+	ret, ok := ifStmt.Then.Stmts[0].(*ir.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		t.Fatalf("want return with one result, got %T", ifStmt.Then.Stmts[0])
+	}
+
+	if _, ok := ret.Results[0].(*ir.ComposableCallExpr); !ok {
+		t.Fatalf("return value should be a composable call, got %T", ret.Results[0])
+	}
+}
+
+func TestNonCallExpressionStatementIsRejected(t *testing.T) {
+	c := New()
+	c.AddSource("bad.sova", "on shared\n\nfunc f() {\n    1 + 2\n}\n")
+	for _, d := range c.Diag.Diagnostics() {
+		if d.DiagnosticCode == diag.ErrNotAStatement {
+			return
+		}
+	}
+
+	t.Fatalf("want ErrNotAStatement, got %v", c.Diag.Diagnostics())
 }
 
 func TestTwoStageParseMatchesFullLL(t *testing.T) {
@@ -55,6 +147,10 @@ func TestTwoStageParseMatchesFullLL(t *testing.T) {
 		parsed := parseSource(path, string(data))
 		if got, want := parsed.tree.ToStringTree(nil, p), parseLL(string(data)); got != want {
 			t.Errorf("%s: two-stage parse tree differs from full LL", path)
+		}
+
+		if len(parsed.diags) == 0 && sllErrors(string(data)) > 0 {
+			t.Errorf("%s: SLL mispredicts and needs the LL fallback", path)
 		}
 	}
 

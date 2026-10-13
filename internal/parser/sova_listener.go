@@ -353,9 +353,6 @@ type SovaListener interface {
 	// EnterGenericFuncCallExprStmt is called when entering the GenericFuncCallExprStmt production.
 	EnterGenericFuncCallExprStmt(c *GenericFuncCallExprStmtContext)
 
-	// EnterFuncCallExprStmt is called when entering the FuncCallExprStmt production.
-	EnterFuncCallExprStmt(c *FuncCallExprStmtContext)
-
 	// EnterPrefixUnaryExprStmt is called when entering the PrefixUnaryExprStmt production.
 	EnterPrefixUnaryExprStmt(c *PrefixUnaryExprStmtContext)
 
@@ -373,6 +370,9 @@ type SovaListener interface {
 
 	// EnterAssignmentExprStmt is called when entering the AssignmentExprStmt production.
 	EnterAssignmentExprStmt(c *AssignmentExprStmtContext)
+
+	// EnterCallExprStmt is called when entering the CallExprStmt production.
+	EnterCallExprStmt(c *CallExprStmtContext)
 
 	// EnterAssignmentTarget is called when entering the assignmentTarget production.
 	EnterAssignmentTarget(c *AssignmentTargetContext)
@@ -902,9 +902,6 @@ type SovaListener interface {
 	// ExitGenericFuncCallExprStmt is called when exiting the GenericFuncCallExprStmt production.
 	ExitGenericFuncCallExprStmt(c *GenericFuncCallExprStmtContext)
 
-	// ExitFuncCallExprStmt is called when exiting the FuncCallExprStmt production.
-	ExitFuncCallExprStmt(c *FuncCallExprStmtContext)
-
 	// ExitPrefixUnaryExprStmt is called when exiting the PrefixUnaryExprStmt production.
 	ExitPrefixUnaryExprStmt(c *PrefixUnaryExprStmtContext)
 
@@ -922,6 +919,9 @@ type SovaListener interface {
 
 	// ExitAssignmentExprStmt is called when exiting the AssignmentExprStmt production.
 	ExitAssignmentExprStmt(c *AssignmentExprStmtContext)
+
+	// ExitCallExprStmt is called when exiting the CallExprStmt production.
+	ExitCallExprStmt(c *CallExprStmtContext)
 
 	// ExitAssignmentTarget is called when exiting the assignmentTarget production.
 	ExitAssignmentTarget(c *AssignmentTargetContext)

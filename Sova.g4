@@ -1,5 +1,31 @@
 grammar Sova;
 
+@parser::members {
+func composableAllowed(ctx antlr.RuleContext) bool {
+	for ctx != nil {
+		if _, grouped := ctx.(*GroupedExprContext); grouped {
+			return true
+		}
+
+		switch ctx.GetRuleIndex() {
+		case SovaParserRULE_ifStmt, SovaParserRULE_elseIfBranch, SovaParserRULE_whileStmt, SovaParserRULE_forStmt:
+			return false
+		case SovaParserRULE_expr, SovaParserRULE_forCondition, SovaParserRULE_forIntCondition, SovaParserRULE_forInCondition, SovaParserRULE_forRangeCondition:
+			parent, ok := ctx.GetParent().(antlr.RuleContext)
+			if !ok {
+				return true
+			}
+
+			ctx = parent
+		default:
+			return true
+		}
+	}
+
+	return true
+}
+}
+
 file : fileHeader? stmt* EOF;
 
 // --- File Header --- \\
@@ -26,7 +52,6 @@ stmt : block
      | wireRulesetStmt
      | wireGroupStmt
      | varDeclStmt
-     | exprStmt
      | ifStmt
      | switchStmt
      | breakStmt
@@ -53,6 +78,7 @@ stmt : block
      | deferStmt
      | selectStmt
      | synthDeclStmt
+     | exprStmt
      ;
 
 goStmt : 'go' (exprStmt | block);
@@ -224,13 +250,13 @@ whileStmt : 'while' expr block;
 
 // --- Expressions --- \\
 exprStmt : softId genericArgs '(' funcArgList? ')'              #GenericFuncCallExprStmt
-         | expr '(' funcArgList? ')'                            #FuncCallExprStmt
          | (INC | DEC) softId                                   #PrefixUnaryExprStmt
          | softId (INC | DEC)                                   #PostfixUnaryExprStmt
          | softId ('.' softId)+ assignmentOp expr               #FieldAssignmentExprStmt
          | assignmentTarget (',' assignmentTarget)* '=' expr    #MultiAssignmentExprStmt
          | expr LBRACK expr RBRACK assignmentOp expr            #IndexAssignmentExprStmt
          | softId assignmentOp expr                             #AssignmentExprStmt
+         | expr                                                 #CallExprStmt
          ;
 
 assignmentTarget : softId
@@ -240,7 +266,7 @@ assignmentTarget : softId
 expr : softId genericArgs '(' funcArgList? ')'                          #GenericFuncCallExpr
      | pkgIdent                                                         #IdExpr
      | expr '::' LT typeAnnot (',' typeAnnot)* GT '(' funcArgList? ')'  #TurbofishCallExpr
-     | expr '(' funcArgList? ')' composableBody?                        #FuncCallExpr
+     | expr '(' funcArgList? ')' ({composableAllowed(p.GetParserRuleContext())}? composableBody)? #FuncCallExpr
      | expr ('.' softId)+                                               #FieldAccessExpr
      | expr LBRACK expr? ':' expr? RBRACK                               #SliceRangeExpr
      | expr LBRACK expr RBRACK                                          #IndexExpr

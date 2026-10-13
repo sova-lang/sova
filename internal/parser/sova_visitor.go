@@ -353,9 +353,6 @@ type SovaVisitor interface {
 	// Visit a parse tree produced by SovaParser#GenericFuncCallExprStmt.
 	VisitGenericFuncCallExprStmt(ctx *GenericFuncCallExprStmtContext) interface{}
 
-	// Visit a parse tree produced by SovaParser#FuncCallExprStmt.
-	VisitFuncCallExprStmt(ctx *FuncCallExprStmtContext) interface{}
-
 	// Visit a parse tree produced by SovaParser#PrefixUnaryExprStmt.
 	VisitPrefixUnaryExprStmt(ctx *PrefixUnaryExprStmtContext) interface{}
 
@@ -373,6 +370,9 @@ type SovaVisitor interface {
 
 	// Visit a parse tree produced by SovaParser#AssignmentExprStmt.
 	VisitAssignmentExprStmt(ctx *AssignmentExprStmtContext) interface{}
+
+	// Visit a parse tree produced by SovaParser#CallExprStmt.
+	VisitCallExprStmt(ctx *CallExprStmtContext) interface{}
 
 	// Visit a parse tree produced by SovaParser#assignmentTarget.
 	VisitAssignmentTarget(ctx *AssignmentTargetContext) interface{}
