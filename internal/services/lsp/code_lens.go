@@ -33,6 +33,7 @@ func (s *Server) CodeLens(ctx context.Context, params *protocol.CodeLensParams) 
 		switch n := st.(type) {
 		case *ir.FuncDeclStmt:
 			lenses = append(lenses, refsCountLens(c, n.Name.Sym, n.Name.Span))
+			lenses = append(lenses, wireLenses(c, n)...)
 			if n.Name.Name == "main" {
 				lenses = append(lenses, protocol.CodeLens{
 					Range: rangeOf(c, n.Name.Span),
@@ -87,7 +88,46 @@ func refsCountLens(c *compiler.CompilerContext, sym ir.SymID, span diag.TextSpan
 	return protocol.CodeLens{
 		Range: rangeOf(c, span),
 		Command: &protocol.Command{
-			Title: fmt.Sprintf("%d references", count),
+			Title: plural(count, "reference"),
 		},
 	}
+}
+
+func wireLenses(c *compiler.CompilerContext, fn *ir.FuncDeclStmt) []protocol.CodeLens {
+	idx := xrefsOf(c)
+	decl, ok := idx.wired[fn.Name.Sym]
+	if !ok {
+		return nil
+	}
+
+	title := "wire " + wireEndpoint(decl.fn.Wire)
+	if access := wireAccess(decl.fn.Wire); access != "" {
+		title += " - " + access
+	}
+
+	lenses := []protocol.CodeLens{{
+		Range:   rangeOf(c, fn.Name.Span),
+		Command: &protocol.Command{Title: title},
+	}}
+
+	callers := idx.crossSideCallers(fn.Name.Sym)
+	other := "frontend"
+	if decl.side == ir.SideFrontend {
+		other = "backend"
+	}
+
+	lenses = append(lenses, protocol.CodeLens{
+		Range:   rangeOf(c, fn.Name.Span),
+		Command: &protocol.Command{Title: plural(callers, other+" caller")},
+	})
+
+	return lenses
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", noun)
+	}
+
+	return fmt.Sprintf("%d %ss", n, noun)
 }

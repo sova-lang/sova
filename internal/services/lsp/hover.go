@@ -116,6 +116,10 @@ func renderHover(c *compiler.CompilerContext, target *cursorTarget, consumerSide
 		body += "\n\n" + renderDocComment(doc)
 	}
 
+	if decl, ok := xrefsOf(c).wired[target.sym]; ok {
+		body += "\n\n" + wireHover(decl)
+	}
+
 	if pkg != nil && pkg.Path != nil {
 		body += "\n\nfrom *" + pkg.Path.String() + "*"
 	}

@@ -28,6 +28,13 @@ type xrefIndex struct {
 	types   map[ir.TypID][]occurrence
 	typeSym map[ir.TypID]ir.SymID
 	byFile  map[string][]positionedSym
+	wired   map[ir.SymID]wiredDecl
+	sides   map[string]ir.SideKind
+}
+
+type wiredDecl struct {
+	fn   *ir.FuncDeclStmt
+	side ir.SideKind
 }
 
 type positionedSym struct {
@@ -42,6 +49,7 @@ type xrefHolder struct {
 
 var (
 	typeDeclPtr    = reflect.TypeOf(&ir.TypeDeclStmt{})
+	funcDeclPtr    = reflect.TypeOf(&ir.FuncDeclStmt{})
 	enumDeclPtr    = reflect.TypeOf(&ir.EnumDeclStmt{})
 	ifaceDeclPtr   = reflect.TypeOf(&ir.InterfaceDeclStmt{})
 	nameRefType    = reflect.TypeOf(ir.NameRef{})
@@ -81,6 +89,8 @@ func buildXrefIndex(c *compiler.CompilerContext) *xrefIndex {
 		types:   map[ir.TypID][]occurrence{},
 		typeSym: map[ir.TypID]ir.SymID{},
 		byFile:  map[string][]positionedSym{},
+		wired:   map[ir.SymID]wiredDecl{},
+		sides:   map[string]ir.SideKind{},
 	}
 
 	for _, pkg := range c.Packages {
@@ -93,6 +103,8 @@ func buildXrefIndex(c *compiler.CompilerContext) *xrefIndex {
 	for _, pkg := range c.Packages {
 		for _, f := range pkg.Files {
 			if f.Hir != nil {
+				idx.sides[f.Filename] = f.Hir.Side.Kind
+				w.file = f.Hir
 				w.walk(reflect.ValueOf(f.Hir), 0)
 			}
 		}
@@ -148,6 +160,7 @@ type xrefWalker struct {
 	keys  map[occurrenceKey]bool
 
 	writeOwner ir.NodeID
+	file       *ir.File
 }
 
 func (w *xrefWalker) addSym(sym ir.SymID, span diag.TextSpan, owner ir.NodeID) {
@@ -268,6 +281,12 @@ func (w *xrefWalker) visitNode(v reflect.Value) {
 		tr := v.Interface().(*ir.TypeRef)
 		if tr.CustomName != "" && tr.CustomName != "?" {
 			w.addType(tr.Typ, typeNameSpan(tr))
+		}
+
+	case funcDeclPtr:
+		fn := v.Interface().(*ir.FuncDeclStmt)
+		if fn.IsWired && fn.Wire != nil && fn.Name.Sym != 0 {
+			w.idx.wired[fn.Name.Sym] = wiredDecl{fn: fn, side: effectiveFuncSide(fn, w.file)}
 		}
 
 	case typeDeclPtr:

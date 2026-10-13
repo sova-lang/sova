@@ -1,0 +1,15 @@
+Wired functions show their endpoint and cross-side callers.
+
+-- backend.sova --
+package app on backend
+
+wire func loadName(id: int): string { //@loc(loadDecl, "loadName"), hover("loadName", "**wire** on backend"), lens("loadName", "wire POST"), lens("loadName", "1 frontend caller")
+    return "x"
+}
+-- frontend.sova --
+package app on frontend
+
+func show() {
+    let name = loadName(1) //@def("loadName", loadDecl), hover("loadName", "**wire** on backend")
+    print(name)
+}

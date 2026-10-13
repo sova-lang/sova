@@ -312,6 +312,8 @@ func (e *markerEnv) run(m marker) {
 		e.runRank(m)
 	case "inlay":
 		e.runInlay(m)
+	case "lens":
+		e.runLens(m)
 	case "noinlay":
 		e.runNoInlay(m)
 	case "typehier":
@@ -1003,4 +1005,37 @@ func (e *markerEnv) runSelection(m marker) {
 
 		current = current.Parent
 	}
+}
+
+func (e *markerEnv) runLens(m marker) {
+	if len(m.call.args) != 2 {
+		e.errorf(m, "want lens(pattern, titleSubstring)")
+		return
+	}
+
+	loc, ok := e.locate(m, m.call.args[0].text)
+	if !ok {
+		return
+	}
+
+	var lenses []protocol.CodeLens
+	params := &protocol.CodeLensParams{TextDocument: protocol.TextDocumentIdentifier{URI: loc.uri}}
+	if _, err := e.client.Call(e.ctx, protocol.MethodTextDocumentCodeLens, params, &lenses); err != nil {
+		e.errorf(m, "request failed: %v", err)
+		return
+	}
+
+	var titles []string
+	for _, lens := range lenses {
+		if lens.Range.Start.Line != loc.start.Line || lens.Command == nil {
+			continue
+		}
+
+		titles = append(titles, lens.Command.Title)
+		if strings.Contains(lens.Command.Title, m.call.args[1].text) {
+			return
+		}
+	}
+
+	e.errorf(m, "no lens containing %q on line; got %q", m.call.args[1].text, titles)
 }
