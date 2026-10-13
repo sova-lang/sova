@@ -67,7 +67,7 @@ func newServer(conn jsonrpc2.Conn, logger *zap.Logger) *Server {
 }
 
 func (s *Server) serve(ctx context.Context) error {
-	handler := newDispatcher(protocol.ServerHandler(s, jsonrpc2.MethodNotFoundHandler))
+	handler := newDispatcher(protocol.ServerHandler(s, jsonrpc2.MethodNotFoundHandler), s.extensions())
 	s.conn.Go(ctx, handler.handle)
 	<-s.conn.Done()
 	if err := s.conn.Err(); err != nil && err != io.EOF {

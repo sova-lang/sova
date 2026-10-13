@@ -1,0 +1,36 @@
+Inlay hints, type hierarchy and selection ranges.
+
+-- shapes.sova --
+on shared
+
+interface Shape {
+    func area(): int
+}
+
+type Square implements Shape { //@typehier("Square", "super", "Shape")
+    side: int
+
+    shared func area(): int {
+        return this.side * this.side
+    }
+}
+
+type Circle implements Shape {
+    radius: int
+
+    shared func area(): int {
+        return this.radius * 3
+    }
+}
+
+func scale(factor: int, label: string): int {
+    return factor
+}
+
+func main() {
+    let shape: Shape = new Square() //@typehier("Shape", "sub", "Square", "Circle"), noinlay("shape")
+    let measured = shape.area() //@inlay("measured", ": int")
+    let plain = 3 //@noinlay("plain")
+    let scaled = scale(2, "big") //@inlay("scaled", ": int"), inlay("2", "factor:"), inlay("\"big\"", "label:"), selection("2", "2", "scale(2, \"big\")")
+    print(measured + plain + scaled)
+}

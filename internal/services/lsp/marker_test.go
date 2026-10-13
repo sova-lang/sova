@@ -310,6 +310,14 @@ func (e *markerEnv) run(m marker) {
 		e.runCodeAction(m)
 	case "rank":
 		e.runRank(m)
+	case "inlay":
+		e.runInlay(m)
+	case "noinlay":
+		e.runNoInlay(m)
+	case "typehier":
+		e.runTypeHierarchy(m)
+	case "selection":
+		e.runSelection(m)
 	case "snippet":
 		e.runSnippet(m)
 	default:
@@ -864,4 +872,135 @@ func (e *markerEnv) runSnippet(m marker) {
 	}
 
 	e.errorf(m, "no completion item %q", m.call.args[1].text)
+}
+
+func (e *markerEnv) inlayHints(m marker, loc markerLocation) []inlayHint {
+	var hints []inlayHint
+	params := &inlayHintParams{TextDocument: protocol.TextDocumentIdentifier{URI: loc.uri}, Range: protocol.Range{End: protocol.Position{Line: 1 << 20}}}
+	if _, err := e.client.Call(e.ctx, "textDocument/inlayHint", params, &hints); err != nil {
+		e.errorf(m, "request failed: %v", err)
+	}
+
+	return hints
+}
+
+func (e *markerEnv) runNoInlay(m marker) {
+	loc, ok := e.locate(m, m.call.args[0].text)
+	if !ok {
+		return
+	}
+
+	for _, h := range e.inlayHints(m, loc) {
+		if h.Position == loc.start || h.Position == loc.end {
+			e.errorf(m, "unexpected hint %q", h.Label)
+		}
+	}
+}
+
+func (e *markerEnv) runInlay(m marker) {
+	if len(m.call.args) != 2 {
+		e.errorf(m, "want inlay(pattern, label)")
+		return
+	}
+
+	loc, ok := e.locate(m, m.call.args[0].text)
+	if !ok {
+		return
+	}
+
+	hints := e.inlayHints(m, loc)
+
+	var onLine []string
+	for _, h := range hints {
+		if h.Position.Line != loc.start.Line {
+			continue
+		}
+
+		onLine = append(onLine, fmt.Sprintf("%d:%q", h.Position.Character, h.Label))
+		if h.Label == m.call.args[1].text && (h.Position == loc.start || h.Position == loc.end) {
+			return
+		}
+	}
+
+	e.errorf(m, "no hint %q at pattern; hints on line: %v", m.call.args[1].text, onLine)
+}
+
+func (e *markerEnv) runTypeHierarchy(m marker) {
+	if len(m.call.args) < 2 {
+		e.errorf(m, "want typehier(pattern, super|sub, names...)")
+		return
+	}
+
+	pos, ok := e.position(m, m.call.args[0].text)
+	if !ok {
+		return
+	}
+
+	var items []typeHierarchyItem
+	if _, err := e.client.Call(e.ctx, "textDocument/prepareTypeHierarchy", pos, &items); err != nil || len(items) != 1 {
+		e.errorf(m, "prepare returned %d items (err %v)", len(items), err)
+		return
+	}
+
+	method := "typeHierarchy/subtypes"
+	if m.call.args[1].text == "super" {
+		method = "typeHierarchy/supertypes"
+	}
+
+	var related []typeHierarchyItem
+	if _, err := e.client.Call(e.ctx, method, &typeHierarchyParams{Item: items[0]}, &related); err != nil {
+		e.errorf(m, "%s failed: %v", method, err)
+		return
+	}
+
+	var got, want []string
+	for _, item := range related {
+		got = append(got, item.Name)
+	}
+
+	for _, arg := range m.call.args[2:] {
+		want = append(want, arg.text)
+	}
+
+	sort.Strings(got)
+	sort.Strings(want)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		e.errorf(m, "got %v, want %v", got, want)
+	}
+}
+
+func (e *markerEnv) runSelection(m marker) {
+	if len(m.call.args) < 2 {
+		e.errorf(m, "want selection(pattern, texts...)")
+		return
+	}
+
+	pos, ok := e.position(m, m.call.args[0].text)
+	if !ok {
+		return
+	}
+
+	var ranges []selectionRange
+	params := &selectionRangeParams{TextDocument: pos.TextDocument, Positions: []protocol.Position{pos.Position}}
+	if _, err := e.client.Call(e.ctx, "textDocument/selectionRange", params, &ranges); err != nil || len(ranges) != 1 {
+		e.errorf(m, "selectionRange failed: %v", err)
+		return
+	}
+
+	mapper := NewMapper(e.files[m.file])
+	current := &ranges[0]
+	for i, arg := range m.call.args[1:] {
+		if current == nil {
+			e.errorf(m, "chain ended after %d levels, want %q", i, arg.text)
+			return
+		}
+
+		got := e.files[m.file][mapper.PositionOffset(current.Range.Start):mapper.PositionOffset(current.Range.End)]
+		if got != arg.text {
+			e.errorf(m, "level %d is %q, want %q", i, got, arg.text)
+			return
+		}
+
+		current = current.Parent
+	}
 }

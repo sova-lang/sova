@@ -18,7 +18,7 @@ func TestDispatcherCancelsInflightRequest(t *testing.T) {
 		return reply(ctx, "late", nil)
 	}
 
-	d := newDispatcher(inner)
+	d := newDispatcher(inner, nil)
 	replied := make(chan error, 1)
 	reply := func(_ context.Context, _ interface{}, err error) error {
 		replied <- err
@@ -64,7 +64,7 @@ func TestDispatcherRunsRequestsConcurrently(t *testing.T) {
 		return reply(ctx, nil, nil)
 	}
 
-	d := newDispatcher(inner)
+	d := newDispatcher(inner, nil)
 	done := make(chan string, 2)
 	replyFor := func(name string) jsonrpc2.Replier {
 		return func(context.Context, interface{}, error) error {
