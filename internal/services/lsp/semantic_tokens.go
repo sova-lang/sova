@@ -4,9 +4,12 @@ import (
 	"context"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 
 	"go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
 
 	"sova/internal/diag"
 	"sova/internal/ir"
@@ -14,26 +17,107 @@ import (
 )
 
 func (s *Server) SemanticTokensFull(ctx context.Context, params *protocol.SemanticTokensParams) (*protocol.SemanticTokens, error) {
+	data, ok := s.semanticTokenData(params.TextDocument.URI)
+	if !ok {
+		return nil, nil
+	}
+
+	return &protocol.SemanticTokens{ResultID: s.tokenResults.store(params.TextDocument.URI, data), Data: data}, nil
+}
+
+func (s *Server) SemanticTokensFullDelta(ctx context.Context, params *protocol.SemanticTokensDeltaParams) (interface{}, error) {
+	data, ok := s.semanticTokenData(params.TextDocument.URI)
+	if !ok {
+		return nil, nil
+	}
+
+	previous, known := s.tokenResults.lookup(params.TextDocument.URI, params.PreviousResultID)
+	id := s.tokenResults.store(params.TextDocument.URI, data)
+	if !known {
+		return &protocol.SemanticTokens{ResultID: id, Data: data}, nil
+	}
+
+	return &protocol.SemanticTokensDelta{ResultID: id, Edits: tokenEdits(previous, data)}, nil
+}
+
+func (s *Server) semanticTokenData(docURI uri.URI) ([]uint32, bool) {
 	snap, release := s.session.Acquire()
 	defer release()
 	if snap == nil {
-		return nil, nil
+		return nil, false
 	}
 
 	c, _, err := snap.Compile(s.compileSnapshot)
 	if err != nil || c == nil {
-		return nil, nil
+		return nil, false
 	}
 
-	_, file, _ := lookupFileByURI(c, params.TextDocument.URI)
+	_, file, _ := lookupFileByURI(c, docURI)
 	if file == nil {
-		return nil, nil
+		return nil, false
 	}
 
 	tokens := collectSemanticTokens(file)
 	refineTokens(c, xrefsOf(c), filenameForHir(c, file), tokens)
 	tokens = toUTF16Tokens(mapperForHir(c, file), tokens)
-	return &protocol.SemanticTokens{Data: encodeSemanticTokens(tokens)}, nil
+	return encodeSemanticTokens(tokens), true
+}
+
+type tokenResult struct {
+	id   string
+	data []uint32
+}
+
+type tokenResultCache struct {
+	mu   sync.Mutex
+	seq  int
+	byID map[uri.URI]tokenResult
+}
+
+func (tc *tokenResultCache) store(u uri.URI, data []uint32) string {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	if tc.byID == nil {
+		tc.byID = map[uri.URI]tokenResult{}
+	}
+
+	tc.seq++
+	id := strconv.Itoa(tc.seq)
+	tc.byID[u] = tokenResult{id: id, data: data}
+	return id
+}
+
+func (tc *tokenResultCache) lookup(u uri.URI, id string) ([]uint32, bool) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	result, ok := tc.byID[u]
+	if !ok || result.id != id {
+		return nil, false
+	}
+
+	return result.data, true
+}
+
+func tokenEdits(previous, next []uint32) []protocol.SemanticTokensEdit {
+	prefix := 0
+	for prefix < len(previous) && prefix < len(next) && previous[prefix] == next[prefix] {
+		prefix++
+	}
+
+	suffix := 0
+	for suffix < len(previous)-prefix && suffix < len(next)-prefix && previous[len(previous)-1-suffix] == next[len(next)-1-suffix] {
+		suffix++
+	}
+
+	if prefix == len(previous) && prefix == len(next) {
+		return []protocol.SemanticTokensEdit{}
+	}
+
+	return []protocol.SemanticTokensEdit{{
+		Start:       uint32(prefix),
+		DeleteCount: uint32(len(previous) - prefix - suffix),
+		Data:        append([]uint32{}, next[prefix:len(next)-suffix]...),
+	}}
 }
 
 func (s *Server) SemanticTokensRange(ctx context.Context, params *protocol.SemanticTokensRangeParams) (*protocol.SemanticTokens, error) {

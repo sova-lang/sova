@@ -65,7 +65,7 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 					"tokenModifiers": semanticModifierLegend,
 				},
 				"range": true,
-				"full":  true,
+				"full":  map[string]interface{}{"delta": true},
 			},
 			CallHierarchyProvider: true,
 		},
