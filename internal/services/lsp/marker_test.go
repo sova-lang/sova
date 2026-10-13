@@ -314,6 +314,8 @@ func (e *markerEnv) run(m marker) {
 		e.runInlay(m)
 	case "lens":
 		e.runLens(m)
+	case "semtok":
+		e.runSemanticToken(m)
 	case "noinlay":
 		e.runNoInlay(m)
 	case "typehier":
@@ -1038,4 +1040,57 @@ func (e *markerEnv) runLens(m marker) {
 	}
 
 	e.errorf(m, "no lens containing %q on line; got %q", m.call.args[1].text, titles)
+}
+
+func (e *markerEnv) runSemanticToken(m marker) {
+	if len(m.call.args) < 2 {
+		e.errorf(m, "want semtok(pattern, type, modifiers...)")
+		return
+	}
+
+	loc, ok := e.locate(m, m.call.args[0].text)
+	if !ok {
+		return
+	}
+
+	var result protocol.SemanticTokens
+	params := &protocol.SemanticTokensParams{TextDocument: protocol.TextDocumentIdentifier{URI: loc.uri}}
+	if _, err := e.client.Call(e.ctx, protocol.MethodSemanticTokensFull, params, &result); err != nil {
+		e.errorf(m, "request failed: %v", err)
+		return
+	}
+
+	line, start := uint32(0), uint32(0)
+	for i := 0; i+4 < len(result.Data); i += 5 {
+		if result.Data[i] > 0 {
+			start = 0
+		}
+
+		line += result.Data[i]
+		start += result.Data[i+1]
+		if line != loc.start.Line || start != loc.start.Character {
+			continue
+		}
+
+		typ := semanticTokenLegend[result.Data[i+3]]
+		var mods []string
+		for bit, name := range semanticModifierLegend {
+			if result.Data[i+4]&(1<<bit) != 0 {
+				mods = append(mods, name)
+			}
+		}
+
+		var want []string
+		for _, arg := range m.call.args[2:] {
+			want = append(want, arg.text)
+		}
+
+		if typ != m.call.args[1].text || strings.Join(mods, ",") != strings.Join(want, ",") {
+			e.errorf(m, "got %s %v, want %s %v", typ, mods, m.call.args[1].text, want)
+		}
+
+		return
+	}
+
+	e.errorf(m, "no semantic token at pattern")
 }

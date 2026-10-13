@@ -2,12 +2,15 @@ package lsp
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
+	"strings"
 
 	"go.lsp.dev/protocol"
 
 	"sova/internal/diag"
 	"sova/internal/ir"
+	"sova/internal/services/compiler"
 )
 
 func (s *Server) SemanticTokensFull(ctx context.Context, params *protocol.SemanticTokensParams) (*protocol.SemanticTokens, error) {
@@ -27,7 +30,9 @@ func (s *Server) SemanticTokensFull(ctx context.Context, params *protocol.Semant
 		return nil, nil
 	}
 
-	tokens := toUTF16Tokens(mapperForHir(c, file), collectSemanticTokens(file))
+	tokens := collectSemanticTokens(file)
+	refineTokens(c, xrefsOf(c), filenameForHir(c, file), tokens)
+	tokens = toUTF16Tokens(mapperForHir(c, file), tokens)
 	return &protocol.SemanticTokens{Data: encodeSemanticTokens(tokens)}, nil
 }
 
@@ -40,6 +45,7 @@ type semToken struct {
 	start  uint32
 	length uint32
 	typ    uint32
+	mods   uint32
 }
 
 const (
@@ -506,10 +512,84 @@ func encodeSemanticTokens(tokens []semToken) []uint32 {
 			deltaStart = t.start - prevStart
 		}
 
-		out = append(out, deltaLine, deltaStart, t.length, t.typ, 0)
+		out = append(out, deltaLine, deltaStart, t.length, t.typ, t.mods)
 		prevLine = t.line
 		prevStart = t.start
 	}
 
 	return out
+}
+
+const (
+	modDeclaration = 1 << iota
+	modReadonly
+	modDefaultLibrary
+	modFrontend
+	modBackend
+)
+
+var semanticModifierLegend = []string{"declaration", "readonly", "defaultLibrary", "frontend", "backend"}
+
+func refineTokens(c *compiler.CompilerContext, idx *xrefIndex, filename string, tokens []semToken) {
+	for i := range tokens {
+		tok := &tokens[i]
+		sym, span := idx.symbolAt(filename, int(tok.line)+1, int(tok.start)+1)
+		if sym == 0 {
+			continue
+		}
+
+		var declFile string
+		for _, occ := range idx.refs[sym] {
+			if !occ.isDecl {
+				continue
+			}
+
+			declFile = occ.span.File
+			if occ.span == span {
+				tok.mods |= modDeclaration
+			}
+		}
+
+		if s, ok := idx.symbols[sym]; ok {
+			if s.IsConst() {
+				tok.mods |= modReadonly
+			}
+
+			if tok.typ == tokVariable || tok.typ == tokNamespace {
+				tok.typ = refinedKind(c, s, tok.typ)
+			}
+		}
+
+		if strings.HasPrefix(filepath.ToSlash(declFile), "std/") {
+			tok.mods |= modDefaultLibrary
+		}
+
+		side := idx.sides[declFile]
+		if decl, ok := idx.wired[sym]; ok {
+			side = decl.side
+		}
+
+		switch side {
+		case ir.SideFrontend:
+			tok.mods |= modFrontend
+		case ir.SideBackend:
+			tok.mods |= modBackend
+		}
+	}
+}
+
+func refinedKind(c *compiler.CompilerContext, s *ir.Symbol, current uint32) uint32 {
+	if s.Kind == ir.SK_Package {
+		return tokNamespace
+	}
+
+	if ty, ok := c.TypeUniverse.GetByID(s.Typ); ok && ty.Kind == ir.TK_Function && s.Kind == ir.SK_Function {
+		return tokFunction
+	}
+
+	if current == tokNamespace {
+		return tokVariable
+	}
+
+	return current
 }

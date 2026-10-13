@@ -1,0 +1,21 @@
+Semantic token modifiers: declaration, readonly, defaultLibrary and the declaring side.
+
+-- backend.sova --
+package app on backend
+
+const limit = 10 //@semtok("limit", "variable", "declaration", "readonly", "backend")
+
+wire func loadName(id: int): string { //@semtok("loadName", "function", "declaration", "backend")
+    return "x"
+}
+
+func clamp(v: int): int {
+    return limit //@semtok("limit", "variable", "readonly", "backend")
+}
+-- frontend.sova --
+package app on frontend
+
+func show() {
+    let name = loadName(1) //@semtok("loadName", "function", "backend")
+    print(name) //@semtok("print", "function", "defaultLibrary")
+}

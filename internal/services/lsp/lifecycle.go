@@ -61,7 +61,7 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 			SemanticTokensProvider: map[string]interface{}{
 				"legend": map[string]interface{}{
 					"tokenTypes":     semanticTokenLegend,
-					"tokenModifiers": []string{},
+					"tokenModifiers": semanticModifierLegend,
 				},
 				"range": true,
 				"full":  true,
