@@ -25,11 +25,28 @@ Profiling (`BenchmarkCompileWorkspace*` in `internal/services/lsp/compile_bench_
 | compile, cold | 50 ms | 12.4 ms |
 | allocations per compile | 930k | 16k |
 
+- **SLL-predictable grammar.** Call statements are `exprStmt: expr` (last alternative of `stmt`, non-calls rejected with `ErrNotAStatement`) instead of duplicating `expr '(' args ')'`; composable bodies are disallowed by a predicate directly inside `if`/`else if`/`while`/`for` headers (parentheses lift it, like Go composite literals). Before, 90 of 174 corpus files fell back to full LL; now none do (`TestTwoStageParseMatchesFullLL` fails on any fallback). HIR verified identical on all 174 files.
+
+| File | before | after |
+| --- | --- | --- |
+| howtobeahelper `character_editor.sova` (37 KB) | 365 ms | 3.8 ms |
+| browserx `core.sova` (415 KB) | 667 ms | 25 ms |
+| browserx `html.sova` (7 MB) | 10 s | 0.44 s |
+
+| LSP check, whole workspace | warm | cold |
+| --- | --- | --- |
+| testsuite/lang | 2.5 ms | 4.8 ms |
+| krasser-test | 4.2 ms | 7.9 ms |
+| faithbook | 19 ms | 38 ms |
+| howtobeahelper | 28 ms | 57 ms |
+
+Fixed along the way: import resolution stopped at the first loader error, so `import "authx/client"` failed or succeeded depending on map order (`authx/client` only exists after `authx` is crawled); the LSP swallowed that error and skipped every pass. Imports now resolve to a fixed point and leftovers are reported at the import (`ErrImportNotResolved`). Empty files no longer crash the visitor.
+
 Open:
 
-- **SLL mispredictions.** `exprStmt: expr '(' funcArgList? ')'` duplicates `FuncCallExpr`, so for `a.b()` followed by another statement SLL cannot tell whose `(` it is and falls back to LL (e.g. a 37 KB view file: 264 ms, LL alone ~250 ms). Fixing it means turning call statements into `expr` + a visitor check, which changes edge cases (`foo()` followed by a block on the next line would become a composable call). Needs a deliberate grammar decision.
-- **Huge generated deps** (browserx `html.sova` 7 MB: ~10 s, `svg.sova` ~5 s) are parsed once per server start. Surviving restarts needs an on-disk cache (gopls `filecache`) of a serialisable form (HIR with relocatable IDs).
-- Check passes become the next cost once parsing is cached; per-package reuse needs shareable symbol/type tables (gopls `cache/check.go`, `packageHandle`).
+- Warm checks on larger projects are now ~50% HIR visitor and ~40% passes, plus heavy GC from rebuilding HIR (about 12 MB per check). Reusing HIR across compiles needs passes that do not write into nodes (types, symbols, inlined mixins) or a cheap reset/clone; per-package reuse additionally needs shareable symbol/type tables (gopls `cache/check.go`).
+- An on-disk cache is no longer needed for generated deps (7 MB parses in under half a second).
+- `GOGC=400` only gains ~10%; not applied.
 
 ## Phase C - Correctness and indexes
 
