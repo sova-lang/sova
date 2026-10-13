@@ -40,6 +40,12 @@ func (s *Session) SetRoot(root uri.URI, caps protocol.ClientCapabilities) {
 	s.clientCapabilities = caps
 }
 
+func (s *Session) ClientCapabilities() protocol.ClientCapabilities {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clientCapabilities
+}
+
 func (s *Session) Root() uri.URI {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -114,4 +120,11 @@ func (s *Session) newSnapshotLocked() *Snapshot {
 
 	s.current = snap
 	return snap
+}
+
+func (s *Session) HasOverlay(u uri.URI) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.overlays[u]
+	return ok
 }

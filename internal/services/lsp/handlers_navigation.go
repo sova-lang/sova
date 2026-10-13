@@ -20,12 +20,12 @@ func (s *Server) References(ctx context.Context, params *protocol.ReferenceParam
 			}
 		}
 
-		target := findCursorTarget(c, params.TextDocument.URI, params.Position.Line, params.Position.Character)
-		if target == nil || target.sym == 0 {
+		sym, _ := symbolAtCursor(c, params.TextDocument.URI, params.Position)
+		if sym == 0 {
 			return nil, nil
 		}
 
-		hits := collectReferences(c, target.sym)
+		hits := xrefsOf(c).occurrences(sym)
 		out := make([]protocol.Location, 0, len(hits))
 		for _, h := range hits {
 			if h.isDecl && !params.Context.IncludeDeclaration {
@@ -45,12 +45,13 @@ func (s *Server) References(ctx context.Context, params *protocol.ReferenceParam
 }
 
 func (s *Server) DocumentHighlight(ctx context.Context, params *protocol.DocumentHighlightParams) ([]protocol.DocumentHighlight, error) {
-	return withCursor(s, params.TextDocument.URI, params.Position, func(snap *Snapshot, c *compiler.CompilerContext, target *cursorTarget) ([]protocol.DocumentHighlight, error) {
-		if target.sym == 0 {
+	return withSnapshot(s, func(snap *Snapshot, c *compiler.CompilerContext) ([]protocol.DocumentHighlight, error) {
+		sym, _ := symbolAtCursor(c, params.TextDocument.URI, params.Position)
+		if sym == 0 {
 			return nil, nil
 		}
 
-		hits := collectReferences(c, target.sym)
+		hits := xrefsOf(c).occurrences(sym)
 		var out []protocol.DocumentHighlight
 		for _, h := range hits {
 			u := uriForSpan(c, snap, h.span)
@@ -59,7 +60,7 @@ func (s *Server) DocumentHighlight(ctx context.Context, params *protocol.Documen
 			}
 
 			kind := protocol.DocumentHighlightKindRead
-			if h.isDecl {
+			if h.isWrite {
 				kind = protocol.DocumentHighlightKindWrite
 			}
 

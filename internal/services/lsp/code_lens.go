@@ -77,7 +77,7 @@ func (s *Server) CodeLens(ctx context.Context, params *protocol.CodeLensParams) 
 func refsCountLens(c *compiler.CompilerContext, sym ir.SymID, span diag.TextSpan) protocol.CodeLens {
 	count := 0
 	if sym != 0 {
-		for _, h := range collectReferences(c, sym) {
+		for _, h := range xrefsOf(c).occurrences(sym) {
 			if !h.isDecl {
 				count++
 			}

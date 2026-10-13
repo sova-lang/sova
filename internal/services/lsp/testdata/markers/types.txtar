@@ -1,0 +1,48 @@
+Type names and fields are indexed: references, highlight and rename cover type annotations.
+
+-- shapes.sova --
+on shared
+
+type Point { //@loc(pointDecl, "Point"), rename("Point", "Vec", "@vec")
+    x: int //@loc(xDecl, "x")
+}
+
+func origin(): Point { //@loc(pointRet, "Point")
+    let p = new Point() //@loc(pointNew, "Point")
+    p.x = 0 //@loc(xWrite, "x")
+    return p
+}
+
+func length(p: Point): int { //@loc(pointParam, "Point"), refs("Point", pointDecl, pointRet, pointNew, pointParam)
+    let v = p.x //@loc(xRead, "x"), refs("x", xDecl, xWrite, xRead)
+    return v
+}
+
+func counter(): int {
+    let tally = 1 //@loc(nDecl, "tally")
+    tally = tally + 1 //@loc(nWrite, "tally ="), loc(nRead, "tally + 1"), highlight("tally =", write:nDecl, write:nWrite, read:nRead, read:nRet)
+    return tally //@loc(nRet, "tally")
+}
+-- @vec/shapes.sova --
+on shared
+
+type Vec { //@loc(pointDecl, "Point"), rename("Point", "Vec", "@vec")
+    x: int //@loc(xDecl, "x")
+}
+
+func origin(): Vec { //@loc(pointRet, "Point")
+    let p = new Vec() //@loc(pointNew, "Point")
+    p.x = 0 //@loc(xWrite, "x")
+    return p
+}
+
+func length(p: Vec): int { //@loc(pointParam, "Point"), refs("Point", pointDecl, pointRet, pointNew, pointParam)
+    let v = p.x //@loc(xRead, "x"), refs("x", xDecl, xWrite, xRead)
+    return v
+}
+
+func counter(): int {
+    let tally = 1 //@loc(nDecl, "tally")
+    tally = tally + 1 //@loc(nWrite, "tally ="), loc(nRead, "tally + 1"), highlight("tally =", write:nDecl, write:nWrite, read:nRead, read:nRet)
+    return tally //@loc(nRet, "tally")
+}

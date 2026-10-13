@@ -211,6 +211,7 @@ func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerConte
 	defer func() {
 		if r := recover(); r != nil {
 			installMapperCache(c)
+			installXrefCache(c)
 			retCtx = c
 			retDiags = c.Diag.Diagnostics()
 			retErr = nil
@@ -236,7 +237,7 @@ func (s *Server) compileSnapshot(snap *Snapshot) (retCtx *compiler.CompilerConte
 	}
 
 	installMapperCache(c)
-
+	installXrefCache(c)
 	return c, c.Diag.Diagnostics(), nil
 }
 

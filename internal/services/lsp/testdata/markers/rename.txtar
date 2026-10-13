@@ -1,0 +1,44 @@
+Rename edits every occurrence and refuses renames that change meaning.
+
+-- main.sova --
+on shared
+
+func helper(x: int): int { //@rename("helper", "assist", "@assist")
+    return x
+}
+
+func main() {
+    let a = helper(1) //@renameerr("a =", "b", "introduce an error"), renameerr("helper", "let", "not a valid identifier")
+    let b = helper(a)
+    print(b) //@renameerr("print", "show", "not part of this workspace")
+}
+
+func shadow() {
+    let total = 1
+    if total > 0 {
+        let count = 2
+        print(total) //@renameerr("total", "count", "change what some references resolve to")
+        print(count)
+    }
+}
+-- @assist/main.sova --
+on shared
+
+func assist(x: int): int { //@rename("helper", "assist", "@assist")
+    return x
+}
+
+func main() {
+    let a = assist(1) //@renameerr("a =", "b", "introduce an error"), renameerr("helper", "let", "not a valid identifier")
+    let b = assist(a)
+    print(b) //@renameerr("print", "show", "not part of this workspace")
+}
+
+func shadow() {
+    let total = 1
+    if total > 0 {
+        let count = 2
+        print(total) //@renameerr("total", "count", "change what some references resolve to")
+        print(count)
+    }
+}

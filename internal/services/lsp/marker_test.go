@@ -103,6 +103,11 @@ func newMarkerEnv(t *testing.T, archive *txtar.Archive) *markerEnv {
 	root := t.TempDir()
 	files := map[string]string{}
 	for _, f := range archive.Files {
+		if strings.HasPrefix(f.Name, "@") {
+			files[f.Name] = string(f.Data)
+			continue
+		}
+
 		full := filepath.Join(root, filepath.FromSlash(f.Name))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
@@ -169,7 +174,7 @@ func newMarkerEnv(t *testing.T, archive *txtar.Archive) *markerEnv {
 
 	_ = env.client.Notify(ctx, protocol.MethodInitialized, &protocol.InitializedParams{})
 	for _, name := range env.sortedFiles() {
-		if !strings.HasSuffix(name, ".sova") {
+		if !strings.HasSuffix(name, ".sova") || strings.HasPrefix(name, "@") {
 			continue
 		}
 
@@ -214,6 +219,10 @@ func (e *markerEnv) sortedFiles() []string {
 func (e *markerEnv) collectMarkers() []marker {
 	var out []marker
 	for _, name := range e.sortedFiles() {
+		if strings.HasPrefix(name, "@") {
+			continue
+		}
+
 		for i, line := range strings.Split(e.files[name], "\n") {
 			idx := strings.Index(line, "//@")
 			if idx < 0 {
@@ -286,6 +295,12 @@ func (e *markerEnv) run(m marker) {
 		e.runDiagnostic(m)
 	case "complete":
 		e.runCompletion(m)
+	case "rename":
+		e.runRename(m)
+	case "renameerr":
+		e.runRenameError(m)
+	case "highlight":
+		e.runHighlight(m)
 	default:
 		e.errorf(m, "unknown marker")
 	}
@@ -574,5 +589,134 @@ func parseMarkerCalls(src string) ([]markerCall, error) {
 		}
 
 		calls = append(calls, call)
+	}
+}
+
+func (e *markerEnv) rename(m marker, pattern, newName string) (*protocol.WorkspaceEdit, error) {
+	pos, ok := e.position(m, pattern)
+	if !ok {
+		return nil, fmt.Errorf("pattern not found")
+	}
+
+	var result *protocol.WorkspaceEdit
+	_, err := e.client.Call(e.ctx, protocol.MethodTextDocumentRename, &protocol.RenameParams{TextDocumentPositionParams: pos, NewName: newName}, &result)
+	return result, err
+}
+
+func (e *markerEnv) runRename(m marker) {
+	if len(m.call.args) != 3 {
+		e.errorf(m, "want rename(pattern, newName, goldenDir)")
+		return
+	}
+
+	result, err := e.rename(m, m.call.args[0].text, m.call.args[1].text)
+	if err != nil {
+		e.errorf(m, "rename failed: %v", err)
+		return
+	}
+
+	edits := map[uri.URI][]protocol.TextEdit{}
+	if result != nil {
+		for u, list := range result.Changes {
+			edits[u] = append(edits[u], list...)
+		}
+
+		for _, change := range result.DocumentChanges {
+			edits[change.TextDocument.URI] = append(edits[change.TextDocument.URI], change.Edits...)
+		}
+	}
+
+	golden := m.call.args[2].text + "/"
+	expected := map[string]bool{}
+	for name := range e.files {
+		if strings.HasPrefix(name, golden) {
+			expected[strings.TrimPrefix(name, golden)] = true
+		}
+	}
+
+	for u, list := range edits {
+		name := strings.TrimPrefix(filepath.ToSlash(strings.TrimPrefix(string(u), string(e.uri(""))+"/")), "/")
+		want, ok := e.files[golden+name]
+		if !ok {
+			e.errorf(m, "unexpected edits in %s", name)
+			continue
+		}
+
+		delete(expected, name)
+		if got := applyEdits(e.files[name], list); got != want {
+			e.errorf(m, "%s after rename:\n%s\nwant:\n%s", name, got, want)
+		}
+	}
+
+	for name := range expected {
+		e.errorf(m, "expected edits in %s, got none", name)
+	}
+}
+
+func (e *markerEnv) runRenameError(m marker) {
+	if len(m.call.args) != 3 {
+		e.errorf(m, "want renameerr(pattern, newName, substring)")
+		return
+	}
+
+	_, err := e.rename(m, m.call.args[0].text, m.call.args[1].text)
+	if err == nil {
+		e.errorf(m, "rename to %q succeeded, want error containing %q", m.call.args[1].text, m.call.args[2].text)
+		return
+	}
+
+	if !strings.Contains(err.Error(), m.call.args[2].text) {
+		e.errorf(m, "error %q does not contain %q", err.Error(), m.call.args[2].text)
+	}
+}
+
+func (e *markerEnv) runHighlight(m marker) {
+	if len(m.call.args) < 1 {
+		e.errorf(m, "want highlight(pattern, read|write locations...)")
+		return
+	}
+
+	pos, ok := e.position(m, m.call.args[0].text)
+	if !ok {
+		return
+	}
+
+	var want []string
+	for _, arg := range m.call.args[1:] {
+		kind, name, found := strings.Cut(arg.text, ":")
+		if !found {
+			e.errorf(m, "highlight location %q must be kind:name", arg.text)
+			return
+		}
+
+		loc, ok := e.namedLocation(m, name)
+		if !ok {
+			return
+		}
+
+		want = append(want, kind+" "+formatLocation(loc.uri, loc.start))
+	}
+
+	var result []protocol.DocumentHighlight
+	params := &protocol.DocumentHighlightParams{TextDocumentPositionParams: pos}
+	if _, err := e.client.Call(e.ctx, protocol.MethodTextDocumentDocumentHighlight, params, &result); err != nil {
+		e.errorf(m, "request failed: %v", err)
+		return
+	}
+
+	var got []string
+	for _, h := range result {
+		kind := "read"
+		if h.Kind == protocol.DocumentHighlightKindWrite {
+			kind = "write"
+		}
+
+		got = append(got, kind+" "+formatLocation(pos.TextDocument.URI, h.Range.Start))
+	}
+
+	sort.Strings(got)
+	sort.Strings(want)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		e.errorf(m, "got\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }
