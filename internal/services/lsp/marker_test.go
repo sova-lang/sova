@@ -301,6 +301,8 @@ func (e *markerEnv) run(m marker) {
 		e.runRenameError(m)
 	case "highlight":
 		e.runHighlight(m)
+	case "codeaction":
+		e.runCodeAction(m)
 	default:
 		e.errorf(m, "unknown marker")
 	}
@@ -719,4 +721,65 @@ func (e *markerEnv) runHighlight(m marker) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		e.errorf(m, "got\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
+}
+
+func (e *markerEnv) runCodeAction(m marker) {
+	if len(m.call.args) != 3 {
+		e.errorf(m, "want codeaction(pattern, title, goldenDir)")
+		return
+	}
+
+	loc, ok := e.locate(m, m.call.args[0].text)
+	if !ok {
+		return
+	}
+
+	e.diagMu.Lock()
+	var context []protocol.Diagnostic
+	for _, d := range e.diagnostics[loc.uri] {
+		if d.Range.Start == loc.start {
+			context = append(context, d)
+		}
+	}
+	e.diagMu.Unlock()
+
+	if len(context) == 0 {
+		e.errorf(m, "no diagnostic at pattern")
+		return
+	}
+
+	params := &protocol.CodeActionParams{
+		TextDocument: protocol.TextDocumentIdentifier{URI: loc.uri},
+		Range:        context[0].Range,
+		Context:      protocol.CodeActionContext{Diagnostics: context},
+	}
+
+	var actions []protocol.CodeAction
+	if _, err := e.client.Call(e.ctx, protocol.MethodTextDocumentCodeAction, params, &actions); err != nil {
+		e.errorf(m, "request failed: %v", err)
+		return
+	}
+
+	var titles []string
+	for _, action := range actions {
+		titles = append(titles, action.Title)
+		if action.Title != m.call.args[1].text || action.Edit == nil {
+			continue
+		}
+
+		golden := m.call.args[2].text + "/" + m.file
+		want, ok := e.files[golden]
+		if !ok {
+			e.errorf(m, "missing golden file %s", golden)
+			return
+		}
+
+		if got := applyEdits(e.files[m.file], action.Edit.Changes[loc.uri]); got != want {
+			e.errorf(m, "after %q:\n%s\nwant:\n%s", action.Title, got, want)
+		}
+
+		return
+	}
+
+	e.errorf(m, "no action %q, got %q", m.call.args[1].text, titles)
 }

@@ -8,6 +8,7 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
+	"sova/internal/diag"
 	"sova/internal/ir"
 )
 
@@ -38,11 +39,14 @@ func (s *Server) CodeAction(ctx context.Context, params *protocol.CodeActionPara
 		actions = append(actions, *organize)
 	}
 
+	filename := filenameForHir(c, file)
 	for _, d := range params.Context.Diagnostics {
-		if strings.Contains(strings.ToLower(d.Message), "unused") {
-			if act := removeLineAction(src, params.TextDocument.URI, d); act != nil {
-				actions = append(actions, *act)
-			}
+		code, _ := d.Code.(string)
+		switch code {
+		case codeUnusedVariable, codeUnusedImport:
+			actions = append(actions, unusedFixes(c, file, filename, src, params.TextDocument.URI, d)...)
+		case diag.ErrUndeclaredSymbol.ID():
+			actions = append(actions, importFixes(c, file, src, params.TextDocument.URI, d)...)
 		}
 	}
 
@@ -127,26 +131,5 @@ func organizeImportsAction(file *ir.File, src string, docURI uri.URI) *protocol.
 		Title: "Organize imports",
 		Kind:  protocol.SourceOrganizeImports,
 		Edit:  &protocol.WorkspaceEdit{Changes: map[uri.URI][]protocol.TextEdit{docURI: {edit}}},
-	}
-}
-
-func removeLineAction(src string, docURI uri.URI, d protocol.Diagnostic) *protocol.CodeAction {
-	lineStart := protocol.Position{Line: d.Range.Start.Line, Character: 0}
-
-	nextLine := protocol.Position{Line: d.Range.Start.Line + 1, Character: 0}
-
-	edit := protocol.TextEdit{
-		Range:   protocol.Range{Start: lineStart, End: nextLine},
-		NewText: "",
-	}
-
-	_ = src
-	return &protocol.CodeAction{
-		Title: "Remove this declaration",
-		Kind:  protocol.QuickFix,
-		Edit: &protocol.WorkspaceEdit{Changes: map[uri.URI][]protocol.TextEdit{
-			docURI: {edit},
-		}},
-		Diagnostics: []protocol.Diagnostic{d},
 	}
 }

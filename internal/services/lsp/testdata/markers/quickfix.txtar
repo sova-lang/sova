@@ -1,0 +1,62 @@
+Unused hints and their quick fixes, auto-import for unknown package qualifiers.
+
+-- main.sova --
+on shared
+
+import "std/strings"
+import "std/path" //@diag("import", "not used"), codeaction("import", "Remove unused import", "@noimport")
+
+func main() {
+    let unused = 3 //@diag("unused", "never used"), codeaction("unused", "Remove unused variable", "@novar")
+    let ignored = strings.split("a,b", ",") //@diag("ignored", "never used"), codeaction("ignored", "Discard value with _", "@discard")
+    let used = 1
+    print(used)
+}
+-- @noimport/main.sova --
+on shared
+
+import "std/strings"
+
+func main() {
+    let unused = 3 //@diag("unused", "never used"), codeaction("unused", "Remove unused variable", "@novar")
+    let ignored = strings.split("a,b", ",") //@diag("ignored", "never used"), codeaction("ignored", "Discard value with _", "@discard")
+    let used = 1
+    print(used)
+}
+-- @novar/main.sova --
+on shared
+
+import "std/strings"
+import "std/path" //@diag("import", "not used"), codeaction("import", "Remove unused import", "@noimport")
+
+func main() {
+    let ignored = strings.split("a,b", ",") //@diag("ignored", "never used"), codeaction("ignored", "Discard value with _", "@discard")
+    let used = 1
+    print(used)
+}
+-- @discard/main.sova --
+on shared
+
+import "std/strings"
+import "std/path" //@diag("import", "not used"), codeaction("import", "Remove unused import", "@noimport")
+
+func main() {
+    let unused = 3 //@diag("unused", "never used"), codeaction("unused", "Remove unused variable", "@novar")
+    let _ = strings.split("a,b", ",") //@diag("ignored", "never used"), codeaction("ignored", "Discard value with _", "@discard")
+    let used = 1
+    print(used)
+}
+-- autoimport.sova --
+on shared
+
+func encode(): string {
+    return json.encode(1) //@diag("json", "undeclared"), codeaction("json", "Add import \"std/json\"", "@json")
+}
+-- @json/autoimport.sova --
+on shared
+
+import "std/json"
+
+func encode(): string {
+    return json.encode(1) //@diag("json", "undeclared"), codeaction("json", "Add import \"std/json\"", "@json")
+}

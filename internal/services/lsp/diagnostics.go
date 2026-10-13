@@ -121,6 +121,10 @@ func (s *Server) runDiagnostics(ctx context.Context, snap *Snapshot) {
 			if extra := cssClassDiagnostics(c, file); len(extra) > 0 {
 				byURI[u] = append(byURI[u], extra...)
 			}
+
+			if !hasErrorDiagnostic(byURI[u]) {
+				byURI[u] = append(byURI[u], unusedDiagnostics(c, file, filenameForHir(c, file))...)
+			}
 		}
 
 	}
@@ -346,4 +350,14 @@ func toLSPDiagnostic(m *Mapper, d diag.Diagnostic) protocol.Diagnostic {
 		Source:   "sova",
 		Message:  d.Msg,
 	}
+}
+
+func hasErrorDiagnostic(items []protocol.Diagnostic) bool {
+	for _, d := range items {
+		if d.Severity == protocol.DiagnosticSeverityError {
+			return true
+		}
+	}
+
+	return false
 }

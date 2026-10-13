@@ -83,3 +83,21 @@ func loadStdPackage(c *CompilerContext, importPath string) (bool, error) {
 
 	return false, nil
 }
+
+func StdPackageExists(name string) bool {
+	if name == "" || strings.Contains(name, "..") {
+		return false
+	}
+
+	for _, base := range stdlibSearchPaths() {
+		if info, err := os.Stat(filepath.Join(base, filepath.FromSlash(name))); err == nil && info.IsDir() {
+			return true
+		}
+
+		if _, err := os.Stat(filepath.Join(base, filepath.FromSlash(name)+".sova")); err == nil {
+			return true
+		}
+	}
+
+	return false
+}
