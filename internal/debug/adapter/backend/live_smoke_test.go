@@ -23,19 +23,6 @@ import (
 	"sova/internal/debug/sidecar"
 )
 
-// TestLiveDelveEndToEnd runs the whole Sova backend adapter
-// against a real dlv dap subprocess against a real compiled
-// Sova program: sets a Sova breakpoint, launches, waits for
-// the stopped event, walks the stack, asserts the frame points
-// at .sova, disconnects. Requires dlv on PATH; gated behind
-// //go:build livesmoke so a CI without dlv installed doesn't
-// pull the binary just to smoke.
-//
-// Run manually:
-//
-//   PATH="$HOME/go/bin:$PATH" go test \
-//     -tags=livesmoke -run TestLiveDelveEndToEnd \
-//     ./internal/debug/adapter/backend/... -v
 func TestLiveDelveEndToEnd(t *testing.T) {
 	if _, err := exec.LookPath("dlv"); err != nil {
 		t.Skipf("dlv not on PATH: %v", err)
@@ -217,6 +204,7 @@ func TestLiveDelveEndToEnd(t *testing.T) {
 		if err != nil && err != io.EOF && err != context.Canceled {
 			t.Logf("adapter loop returned: %v", err)
 		}
+
 	case <-time.After(10 * time.Second):
 		t.Fatal("adapter did not shut down after disconnect")
 	}

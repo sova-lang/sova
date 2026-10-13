@@ -7,10 +7,6 @@ import (
 	"sova/internal/codegen/javascript/jsgen"
 )
 
-// referenceEncodeVLQ is a copy of the jsgen VLQ encoder so this test
-// can exercise DecodeVLQ against every value the emitter could
-// possibly write. If the two implementations drift apart, the round
-// trip fails and the test flags the exact value.
 func referenceEncodeVLQ(value int) string {
 	var vlq int
 	if value < 0 {
@@ -67,21 +63,16 @@ func TestDecodeVLQRejectsInvalid(t *testing.T) {
 		t.Errorf("expected error on non-alphabet char")
 	}
 
-	// Continuation bit set but no next char — unterminated.
 	if _, _, err := DecodeVLQ("g"); err == nil {
 		t.Errorf("expected error on unterminated continuation")
 	}
 }
 
-// TestParseAgainstJsgen builds a Source Map via the emitter,
-// serialises it, parses it back, and verifies both mapping tables
-// resolve the same way in both directions.
 func TestParseAgainstJsgen(t *testing.T) {
 	b := jsgen.NewSourceMapBuilder("output.js")
 	b.AddSourceContent("src/a.sova", "let a = 1\n")
 	b.AddSourceContent("src/b.sova", "let b = 2\n")
 
-	// Three top-level statements across two source files.
 	b.AddMapping("src/a.sova", 1, 0)
 	b.AdvanceGeneratedPosition("var a=1;\n")
 	b.AddMapping("src/a.sova", 3, 4)
@@ -116,13 +107,11 @@ func TestParseAgainstJsgen(t *testing.T) {
 		}
 	}
 
-	// Sources-content stored?
 	content, ok := parsed.SourcesContentFor("src/a.sova")
 	if !ok || content != "let a = 1\n" {
 		t.Errorf("sources content lookup: got %q ok=%v", content, ok)
 	}
 
-	// Query index — both directions.
 	idx := NewIndex(parsed)
 	gen, ok := idx.GeneratedPositionFor(Position{File: "src/a.sova", Line: 3, Column: 4})
 	if !ok || gen.Line != 2 || gen.Column != 0 {
@@ -135,16 +124,12 @@ func TestParseAgainstJsgen(t *testing.T) {
 	}
 }
 
-// TestParseNamedSegments round-trips a builder-emitted source map
-// that carries `names` — verifying both the 5-field VLQ encoding
-// on the write side and the parser's decoding on the read side.
 func TestParseNamedSegments(t *testing.T) {
 	b := jsgen.NewSourceMapBuilder("output.js")
 	b.AddMappingWithName("src/a.sova", 1, 0, "userSkill")
 	b.AdvanceGeneratedPosition("let v__a=1;\n")
 	b.AddMappingWithName("src/a.sova", 2, 0, "userInventory")
 	b.AdvanceGeneratedPosition("let v__b=2;\n")
-	// A third mapping without a name — must stay 4-field.
 	b.AddMapping("src/a.sova", 3, 0)
 	b.AdvanceGeneratedPosition("let c=3;\n")
 
@@ -196,14 +181,11 @@ func TestQueryReturnsLastMappingAtOrBeforePosition(t *testing.T) {
 
 	idx := NewIndex(sm)
 
-	// Query between two mapping units on the same line — should
-	// snap back to the earlier one.
 	orig, ok := idx.OriginalPositionFor(Position{File: "out.js", Line: 1, Column: 15})
 	if !ok || orig.Line != 10 || orig.Column != 0 {
 		t.Errorf("mid-line snap: got %+v ok=%v; want (10,0)", orig, ok)
 	}
 
-	// Query at the boundary of the second unit — should snap to it.
 	orig, ok = idx.OriginalPositionFor(Position{File: "out.js", Line: 1, Column: 20})
 	if !ok || orig.Column != 8 {
 		t.Errorf("boundary: got %+v ok=%v; want col 8", orig, ok)

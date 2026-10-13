@@ -186,4 +186,4 @@ func main() {
 	return root
 }
 
-var _ = strings.Contains // avoid unused-import churn if the helpers move
+var _ = strings.Contains

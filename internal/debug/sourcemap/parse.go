@@ -7,38 +7,19 @@ import (
 	"sort"
 )
 
-// Segment is one entry decoded from a Source Map v3 mappings field.
-// Fields are absolute (not delta-encoded); we resolve deltas during
-// Parse so downstream consumers can treat each segment as
-// independent.
 type Segment struct {
-	// GeneratedLine is 1-based; matches editor/tool conventions.
-	GeneratedLine int
-	// GeneratedColumn is 0-based; matches Source Map v3 conventions.
+	GeneratedLine   int
 	GeneratedColumn int
 
-	// HasSource distinguishes segments that only carry a generated
-	// position from segments that also carry an original mapping.
-	// The spec allows a single VLQ field ("column-only") segments
-	// which act as "unmap this generated position".
-	HasSource bool
-	Source    string
-	// OriginalLine is 1-based (converted from the spec's 0-based
-	// field on the way in). Only meaningful when HasSource.
-	OriginalLine int
-	// OriginalColumn is 0-based. Only meaningful when HasSource.
+	HasSource      bool
+	Source         string
+	OriginalLine   int
 	OriginalColumn int
 
-	// HasName / Name carry the optional NAME_INDEX field. Only
-	// meaningful when HasName. Name is the string from the map's
-	// `names` array, resolved during Parse.
 	HasName bool
 	Name    string
 }
 
-// SourceMap is the parsed form of a Source Map v3 document. Segments
-// are stored in generated-position order (line ascending, then
-// column ascending within each line).
 type SourceMap struct {
 	Version        int
 	File           string
@@ -49,10 +30,6 @@ type SourceMap struct {
 	Segments       []Segment
 }
 
-// SourcesContentFor returns the embedded content the map carries
-// for `source`, or ("", false) when nothing was embedded for that
-// name. Callers who want the raw file off disk should fall back to
-// os.ReadFile themselves.
 func (sm *SourceMap) SourcesContentFor(source string) (string, bool) {
 	if sm == nil || len(sm.SourcesContent) == 0 {
 		return "", false
@@ -67,8 +44,6 @@ func (sm *SourceMap) SourcesContentFor(source string) (string, bool) {
 	return "", false
 }
 
-// rawSourceMap is the JSON envelope we unmarshal into before
-// decoding the VLQ mappings.
 type rawSourceMap struct {
 	Version        int      `json:"version"`
 	File           string   `json:"file"`
@@ -79,7 +54,6 @@ type rawSourceMap struct {
 	Mappings       string   `json:"mappings"`
 }
 
-// ParseFile reads and parses a Source Map v3 file from disk.
 func ParseFile(path string) (*SourceMap, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -89,7 +63,6 @@ func ParseFile(path string) (*SourceMap, error) {
 	return Parse(data)
 }
 
-// Parse decodes a Source Map v3 JSON document.
 func Parse(data []byte) (*SourceMap, error) {
 	var raw rawSourceMap
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -116,9 +89,6 @@ func Parse(data []byte) (*SourceMap, error) {
 	}, nil
 }
 
-// decodeMappings walks the ';'-separated line groups, ','-separated
-// segment groups, and reconstructs absolute positions from the VLQ
-// delta encoding.
 func decodeMappings(mappings string, sources, names []string) ([]Segment, error) {
 	if mappings == "" {
 		return nil, nil
@@ -173,7 +143,6 @@ func decodeMappings(mappings string, sources, names []string) ([]Segment, error)
 
 		switch len(fields) {
 		case 1:
-			// column-only ("unmap") segment.
 		case 4, 5:
 			sourceIdx += fields[1]
 			originalLine += fields[2]
@@ -205,8 +174,6 @@ func decodeMappings(mappings string, sources, names []string) ([]Segment, error)
 		out = append(out, seg)
 	}
 
-	// Segments are already in generated order thanks to the walk,
-	// but callers rely on it for binary search — assert.
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].GeneratedLine != out[j].GeneratedLine {
 			return out[i].GeneratedLine < out[j].GeneratedLine
@@ -218,9 +185,6 @@ func decodeMappings(mappings string, sources, names []string) ([]Segment, error)
 	return out, nil
 }
 
-// readSegmentFields pulls consecutive VLQ integers out of s until it
-// hits a segment or line separator (',' or ';') or end-of-input.
-// Returns the decoded fields plus the un-drained tail.
 func readSegmentFields(s string) ([]int, string, error) {
 	var fields []int
 	for len(s) > 0 && s[0] != ',' && s[0] != ';' {

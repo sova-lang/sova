@@ -10,16 +10,7 @@ type Statement struct {
 	pos   *SourcePosition
 }
 
-// Recorder is the sink compound items call to report nested-
-// statement source positions during rendering. Passed as nil when
-// no source map is being built. Compound items ignore a nil
-// Recorder — check before calling.
 type Recorder interface {
-	// Record announces that the next character about to be emitted
-	// belongs to the source position `pos`. `byteOffset` is
-	// relative to the current top-level Statement being rendered;
-	// the caller correlates it back to a File-level line/column at
-	// mapping-emit time.
 	Record(byteOffset int, pos *SourcePosition)
 }
 
@@ -47,15 +38,6 @@ func Raw(code string) *Statement {
 	return &Statement{items: []item{rawText{text: code}}}
 }
 
-// RawPositioned is like Raw but carries per-byte-offset source
-// positions. Used by codegen paths (e.g. the class emitter) that
-// build a large JS chunk by string concatenation instead of by
-// composing jsgen items — they capture positions as they write and
-// pass the map in here.
-//
-// mappings must be sorted ascending by ByteOffset; offsets are
-// relative to the start of `code`. Callers who want the offsets
-// relative to something else must translate before calling.
 func RawPositioned(code string, mappings []NestedMap) *Statement {
 	return &Statement{items: []item{rawPositionedText{text: code, mappings: mappings}}}
 }
@@ -135,10 +117,6 @@ func (s *Statement) Pos(line, column int, sourceFile string) *Statement {
 	return s
 }
 
-// PosName is Pos plus the original Sova identifier this position
-// primarily refers to. Passed through to the source map's `names`
-// section so DevTools shows the Sova-side identifier in the Locals
-// panel instead of the mangled JS output.
 func (s *Statement) PosName(line, column int, sourceFile, name string) *Statement {
 	s.pos = &SourcePosition{
 		Line:       line,
@@ -325,10 +303,6 @@ func (s *Statement) Render() string {
 	return s.render(0, nil)
 }
 
-// RenderPositioned is like Render but reports back the byte offset
-// (within the rendered output) of every nested Statement that
-// carries a source position, together with that position. Callers
-// wire the resulting positions into a source map builder.
 func (s *Statement) RenderPositioned() (string, []NestedMap) {
 	if s == nil {
 		return "", nil
@@ -338,9 +312,6 @@ func (s *Statement) RenderPositioned() (string, []NestedMap) {
 	return s.render(0, rec), rec.mappings
 }
 
-// NestedMap pairs a byte offset within the rendered output of a
-// top-level Statement with the source position of the nested
-// Statement that begins at that offset. Sorted ascending by offset.
 type NestedMap struct {
 	ByteOffset int
 	Pos        *SourcePosition
@@ -358,11 +329,6 @@ func (r *sliceRecorder) Record(byteOffset int, pos *SourcePosition) {
 	r.mappings = append(r.mappings, NestedMap{ByteOffset: byteOffset, Pos: pos})
 }
 
-// recordCodePos is the hook every compound item calls just before
-// writing a nested body element to its own strings.Builder. If the
-// Code being rendered is a *Statement with a position, and the
-// caller passed a Recorder, we report the position at the current
-// byte offset so the source-map builder can plant a mapping there.
 func recordCodePos(rec Recorder, currentOffset int, code Code) {
 	if rec == nil || code == nil {
 		return

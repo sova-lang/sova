@@ -2,27 +2,8 @@ package golang
 
 import "github.com/dave/jennifer/jen"
 
-// wireTraceHeader is the HTTP header the Sova frontend attaches
-// to every wire call and the backend reads back out to install
-// as the current goroutine's trace id. Kept as a const so the
-// JS emit (internal/codegen/javascript/wire_client_runtime.go)
-// and the Go emit stay in lockstep — never inline the string.
 const wireTraceHeader = "X-Sova-Wire-Trace"
 
-// emitWireTraceHelpers plants the small runtime + storage used
-// for Phase 5's wire-boundary correlation:
-//
-//   * __sovaGoID() returns the current goroutine's id (parsed
-//     out of runtime.Stack's frame header). Used only here; not
-//     exposed to Sova user code.
-//   * __sovaWireTraceStore is a sync.Map[goid -> trace-id].
-//   * __sovaSetCurrentWireTrace / Clear / Current — the surface
-//     wire handlers and the debug adapter's dlv-side evaluate
-//     talk to.
-//
-// The helpers are emitted alongside the rest of the wire state
-// (see emitWireStateDecl) so any build with wire handlers gets
-// them for free — no separate opt-in required.
 func emitWireTraceHelpers(block *jen.Group) {
 	block.Add(jen.Var().Id("__sovaWireTraceStore").Qual("sync", "Map"))
 

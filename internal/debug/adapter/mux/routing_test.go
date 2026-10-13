@@ -46,8 +46,8 @@ func TestStackTraceRoutesBackendByOffsetThreadID(t *testing.T) {
 	backHits := &atomic.Int32{}
 
 	var (
-		mu             sync.Mutex
-		lastBackTID    int
+		mu          sync.Mutex
+		lastBackTID int
 	)
 
 	back := ChildFactory(func(ctx context.Context, r io.Reader, w io.Writer) error {

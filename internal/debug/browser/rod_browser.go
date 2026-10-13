@@ -10,10 +10,6 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 )
 
-// NewRod returns a Browser backed by go-rod driving a headless
-// (or headed) Chromium. Actual launch happens in Launch; the
-// constructor is cheap and always succeeds so tests can wire
-// through configuration up front.
 func NewRod(opts Options) Browser {
 	return &rodBrowser{opts: opts}
 }
@@ -463,8 +459,8 @@ func (b *rodBrowser) EvaluateOnCallFrame(ctx context.Context, callFrameID, expre
 	}
 
 	res, err := (&proto.DebuggerEvaluateOnCallFrame{
-		CallFrameID:  proto.DebuggerCallFrameID(callFrameID),
-		Expression:   expression,
+		CallFrameID:   proto.DebuggerCallFrameID(callFrameID),
+		Expression:    expression,
 		ReturnByValue: false,
 	}).Call(page)
 	if err != nil {

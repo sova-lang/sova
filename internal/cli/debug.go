@@ -21,14 +21,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newDebugCmd is the cobra root for `sova debug`. Invoked without
-// a subcommand it runs the Phase 4 unified adapter — one DAP
-// server for the IDE, both frontend + backend children under it.
-// Subcommands:
-//
-//   sova debug frontend          — Phase 2: browser-only DAP adapter
-//   sova debug backend           — Phase 3: Go-side DAP adapter (dlv)
-//   sova debug verify-sourcemap  — Phase 0.1 diagnostic
 func newDebugCmd() *cobra.Command {
 	var (
 		projectRoot string
@@ -41,10 +33,10 @@ func newDebugCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "debug",
-		Short: "Unified DAP adapter — one debug session across frontend + backend",
+		Short: "Unified DAP adapter - one debug session across frontend + backend",
 		Long: `Runs the frontend + backend DAP adapters in-process and
 multiplexes them into a single DAP surface on stdio. Point your
-IDE at ` + "`sova debug`" + ` and hit F5 — one debug session sees Sova
+IDE at ` + "`sova debug`" + ` and hit F5 - one debug session sees Sova
 breakpoints, Sova stack frames, and Sova values on both sides
 at once.
 
@@ -84,7 +76,7 @@ single-side session.`,
 			backendFactory := func(cctx context.Context, r io.Reader, w io.Writer) error {
 				mapper, err := loadBackendMapper(projectRoot, outputDir)
 				if err != nil {
-					log("%v — backend running as pure proxy", err)
+					log("%v - backend running as pure proxy", err)
 				}
 
 				sovaHome, err := pkgmgr.SovaHome()
@@ -188,9 +180,6 @@ we look for output.js.map / .output/output.js.map / dist/.../map.`,
 	return cmd
 }
 
-// resolveMapPath accepts a direct path to a .map file or a project
-// root and returns the canonical .map path. Search order matches
-// what `sova build` produces.
 func resolveMapPath(arg string) (string, error) {
 	info, err := os.Stat(arg)
 	if err != nil {

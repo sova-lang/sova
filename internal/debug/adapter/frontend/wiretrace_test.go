@@ -103,7 +103,7 @@ func TestFrontendSuppressesSovaWireTraceWhenEmpty(t *testing.T) {
 	client.request(t, "launch", map[string]any{"url": "http://x"})
 
 	fake.TriggerPaused(ctx, browser.PausedEvent{
-		Reason: "breakpoint",
+		Reason:     "breakpoint",
 		CallFrames: []browser.CDPFrame{{CallFrameID: "cf-0", URL: "http://x/output.js"}},
 	})
 

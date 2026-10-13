@@ -7,37 +7,18 @@ import (
 	"sova/internal/ir"
 )
 
-// BuildInput is what the compiler feeds into Build. Kept as a
-// dedicated struct (rather than a variadic call) so we can add
-// future signals — reactive-field observers, wire-call registry,
-// etc. — without churning every call site.
 type BuildInput struct {
-	// Packages is every package the compiler processed for this
-	// unit, in stable order (the compiler passes them sorted).
 	Packages []*ir.PackageContext
 
-	// Types is the shared TypeTable holding every reachable Sova
-	// type.
 	Types *ir.TypeTable
 
-	// Names is the mangler's mangled ↔ original oracle. Every
-	// symbol we emit into the sidecar's `syms` table must have a
-	// mangled entry here — otherwise we'd be referring to
-	// something the debugger can never see in the emitted output.
 	Names *ir.NameMap
 
-	// Target names the codegen backend the sidecar is paired
-	// with: "js" for output.js consumers, "go" for output.go.
 	Target string
 
-	// SovaInfo is optional compile-time metadata about the
-	// compiler binary that produced the payload.
 	SovaInfo SovaInfo
 }
 
-// Build walks the compiler's IR + name state and produces a
-// Doc ready to be serialised. Pure function of its inputs: no
-// side effects, no ordering assumptions on the debug adapter.
 func Build(in BuildInput) *Doc {
 	doc := &Doc{
 		Version: SchemaVersion,
@@ -59,12 +40,6 @@ func Build(in BuildInput) *Doc {
 	b.collectSyms()
 	b.collectReactive()
 
-	// Everything below is deterministic — the scopes list gets
-	// sorted by ID, and the maps are keyed by identifier so JSON
-	// marshalling with an explicit key order gives byte-stable
-	// output. The debug adapters key off the strings, not
-	// iteration order, so this is a "nice to have" for git diffs
-	// and caches.
 	sort.Slice(doc.Scopes, func(i, j int) bool {
 		return doc.Scopes[i].ID < doc.Scopes[j].ID
 	})
@@ -76,10 +51,6 @@ type builder struct {
 	in  BuildInput
 	doc *Doc
 
-	// scopeSeen maps IR ScopeID → sidecar Scope.ID. We assign
-	// sidecar IDs sequentially so the JSON stays compact and
-	// human-scannable — the raw IR ScopeIDs are allocation
-	// counters that grow over the whole compilation.
 	scopeSeen map[ir.ScopeID]int
 	nextScope int
 }
@@ -236,9 +207,6 @@ func (b *builder) methodInfo(name string, funcTyp ir.TypID) MethodInfo {
 }
 
 func (b *builder) collectScopes() {
-	// The scope graph lives on each package. We assign a
-	// contiguous sidecar ID space starting at 1; 0 stays
-	// "no parent" so the JSON reads cleanly.
 	b.nextScope = 1
 
 	for _, pkg := range b.in.Packages {
@@ -246,16 +214,8 @@ func (b *builder) collectScopes() {
 			continue
 		}
 
-		// Emit the package root first so nested scopes have a
-		// parent to reference. Scopes.Root is the package-level
-		// scope ID.
 		b.registerScope(pkg, pkg.Scopes.Root, ScopeKindPackage)
 
-		// Then everything reachable by walking the scope
-		// graph. We don't have a public iterator today; walk via
-		// the symbol arena — every symbol carries an Owner scope,
-		// and registerScope is idempotent so seeing the same
-		// scope more than once is fine.
 		for _, sym := range pkg.Syms.ByID() {
 			if sym.Owner != 0 {
 				b.registerScope(pkg, sym.Owner, ScopeKindBlock)
@@ -280,7 +240,6 @@ func (b *builder) registerScope(pkg *ir.PackageContext, scope ir.ScopeID, kind S
 
 	if pkg != nil && pkg.Scopes != nil {
 		if parent, hasParent := pkg.Scopes.ParentScope(scope); hasParent && parent != 0 {
-			// Recurse to make sure the parent has an ID too.
 			parentID := b.registerScope(pkg, parent, ScopeKindBlock)
 			entry.Parent = parentID
 		}
@@ -368,10 +327,6 @@ func (b *builder) collectReactive() {
 	}
 }
 
-// typeName renders a TypID into a Sova-side type string. Handles
-// primitives, structural types recursively, and named types with
-// qualified names. Best-effort — an unknown/zero type comes back
-// as "".
 func (b *builder) typeName(id ir.TypID) string {
 	if id == 0 || b.in.Types == nil {
 		return ""

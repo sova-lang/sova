@@ -811,15 +811,6 @@ func stripSourceMappingComment(src string) string {
 	return strings.Join(lines, "\n")
 }
 
-// executeTestBinaryUnderDlv is the --debug variant of
-// executeTestBinary. It builds the sovatest driver with
-// optimisations disabled so the //line pragmas Phase 1 planted
-// survive intact, then invokes it under `dlv exec` with stdio
-// forwarded. The user drops into the Delve REPL and sets
-// breakpoints in .sova sources directly (dlv resolves them via
-// DWARF entries the pragmas produced — see PLAN-debugger.md
-// Phase 1). SOVA_TEST_* env carries filter/allowed/json config
-// through to the test driver exactly like the plain path.
 func executeTestBinaryUnderDlv(cfg BuildConfig, filter string, jsonOut bool, allowedNames map[string]bool) error {
 	outDir := cfg.OutputDir
 	if outDir == "" {

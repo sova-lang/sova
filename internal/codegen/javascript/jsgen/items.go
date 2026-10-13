@@ -116,7 +116,7 @@ func (o object) render(indent int, rec Recorder) string {
 	for _, kv := range o.pairs {
 		value := ""
 		if kv.Value != nil {
-			value = kv.Value.render(indent + 1, rec)
+			value = kv.Value.render(indent+1, rec)
 		}
 
 		pairs = append(pairs, fmt.Sprintf("%s: %s", kv.Key, value))
@@ -189,7 +189,7 @@ func (i ifStmt) render(indent int, rec Recorder) string {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
 			recordCodePos(rec, sb.Len(), stmt)
-			sb.WriteString(stmt.render(indent + 1, rec))
+			sb.WriteString(stmt.render(indent+1, rec))
 			sb.WriteString(";\n")
 		}
 	}
@@ -202,7 +202,7 @@ func (i ifStmt) render(indent int, rec Recorder) string {
 			if stmt != nil {
 				sb.WriteString(indentStr(indent + 1))
 				recordCodePos(rec, sb.Len(), stmt)
-				sb.WriteString(stmt.render(indent + 1, rec))
+				sb.WriteString(stmt.render(indent+1, rec))
 				sb.WriteString(";\n")
 			}
 		}
@@ -248,7 +248,7 @@ func (f forStmt) render(indent int, rec Recorder) string {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
 			recordCodePos(rec, sb.Len(), stmt)
-			sb.WriteString(stmt.render(indent + 1, rec))
+			sb.WriteString(stmt.render(indent+1, rec))
 			sb.WriteString(";\n")
 		}
 	}
@@ -271,7 +271,7 @@ func (w whileStmt) render(indent int, rec Recorder) string {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
 			recordCodePos(rec, sb.Len(), stmt)
-			sb.WriteString(stmt.render(indent + 1, rec))
+			sb.WriteString(stmt.render(indent+1, rec))
 			sb.WriteString(";\n")
 		}
 	}
@@ -303,7 +303,7 @@ func (f funcDecl) render(indent int, rec Recorder) string {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
 			recordCodePos(rec, sb.Len(), stmt)
-			sb.WriteString(stmt.render(indent + 1, rec))
+			sb.WriteString(stmt.render(indent+1, rec))
 			sb.WriteString(";\n")
 		}
 	}
@@ -337,7 +337,7 @@ func (a arrowFunc) render(indent int, rec Recorder) string {
 	if len(a.body) == 1 {
 		sb.WriteString("{\n")
 		sb.WriteString(indentStr(indent + 1))
-		sb.WriteString(a.body[0].render(indent + 1, rec))
+		sb.WriteString(a.body[0].render(indent+1, rec))
 		sb.WriteString(";\n")
 		sb.WriteString(indentStr(indent) + "}")
 	} else {
@@ -346,7 +346,7 @@ func (a arrowFunc) render(indent int, rec Recorder) string {
 			if stmt != nil {
 				sb.WriteString(indentStr(indent + 1))
 				recordCodePos(rec, sb.Len(), stmt)
-				sb.WriteString(stmt.render(indent + 1, rec))
+				sb.WriteString(stmt.render(indent+1, rec))
 				sb.WriteString(";\n")
 			}
 		}
@@ -397,13 +397,6 @@ func (r rawText) render(indent int, rec Recorder) string {
 	return r.text
 }
 
-// rawPositionedText is a rawText that also carries a list of
-// (byteOffset → sourcePosition) mappings. When rendered with a
-// non-nil Recorder each mapping is reported so downstream source-
-// map building can plant a mapping at that offset. Mappings are
-// interpreted relative to the start of this item's rendered
-// output — the recorder that outer callers pass in is expected to
-// translate to whatever coordinate system it uses.
 type rawPositionedText struct {
 	text     string
 	mappings []NestedMap

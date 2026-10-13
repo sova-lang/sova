@@ -1,8 +1,3 @@
-// Package delve is Sova's transport to a headless dlv DAP
-// server. The backend adapter (internal/debug/adapter/backend)
-// treats a Client as its far-side DAP peer: reads and writes
-// DAP frames just like it would with the IDE, but every frame
-// arrives from or ends up in a real dlv-driven Go process.
 package delve
 
 import (
@@ -19,9 +14,6 @@ import (
 	"time"
 )
 
-// Client is one open dlv dap session — the spawned dlv
-// subprocess plus the TCP connection Sova speaks DAP over. It
-// implements io.ReadWriteCloser via the delegated net.Conn.
 type Client struct {
 	cmd     *exec.Cmd
 	conn    net.Conn
@@ -32,12 +24,6 @@ type Client struct {
 	closed bool
 }
 
-// Options configures a Spawn. Binary is the path to dlv (auto-
-// install lives in a later milestone). ListenHost defaults to
-// 127.0.0.1; ListenPort=0 asks the OS. Log routes dlv's own
-// stderr somewhere useful — nil silently drops it. LaunchWait
-// caps how long Spawn will block reading dlv's stderr banner
-// before giving up.
 type Options struct {
 	Binary string
 
@@ -52,9 +38,6 @@ type Options struct {
 	LaunchWait time.Duration
 }
 
-// Spawn starts `dlv dap --listen=host:port` and waits for the
-// banner "DAP server listening at: host:port". Returns a Client
-// with an open TCP connection ready to speak DAP over.
 func Spawn(ctx context.Context, opts Options) (*Client, error) {
 	if opts.Binary == "" {
 		p, err := exec.LookPath("dlv")
@@ -128,23 +111,16 @@ func Spawn(ctx context.Context, opts Options) (*Client, error) {
 	}, nil
 }
 
-// Read forwards to the underlying TCP conn — DAP framing is the
-// caller's job.
 func (c *Client) Read(p []byte) (int, error) {
 	return c.reader.Read(p)
 }
 
-// Reader exposes the bufio.Reader the caller can hand to
-// dap.ReadMessage.
 func (c *Client) Reader() *bufio.Reader { return c.reader }
 
-// Write forwards to the underlying TCP conn.
 func (c *Client) Write(p []byte) (int, error) {
 	return c.conn.Write(p)
 }
 
-// Close tears down the TCP connection and the dlv subprocess.
-// Safe to call more than once.
 func (c *Client) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -182,9 +158,6 @@ func (c *Client) Close() error {
 
 var dapBannerRE = regexp.MustCompile(`DAP server listening at:\s+(\S+)`)
 
-// readDAPBanner scans dlv's stderr for the port announcement
-// while echoing every line to logSink so a stalling dlv still
-// surfaces its diagnostics.
 func readDAPBanner(stderr io.Reader, logSink io.Writer, wait time.Duration) (string, error) {
 	deadline := time.Now().Add(wait)
 
@@ -229,15 +202,9 @@ func readDAPBanner(stderr io.Reader, logSink io.Writer, wait time.Duration) (str
 	}
 }
 
-// PATHDiscoverable reports whether a dlv binary is reachable on
-// PATH. Used by the CLI to short-circuit auto-install checks
-// (once that milestone lands) and by tests to skip when there
-// isn't one.
 func PATHDiscoverable() bool {
 	_, err := exec.LookPath("dlv")
 	return err == nil
 }
 
-// Environ returns the current process's environment. Exposed so
-// callers can layer additions without importing os.
 func Environ() []string { return os.Environ() }

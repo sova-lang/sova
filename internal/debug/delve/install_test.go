@@ -88,7 +88,7 @@ func TestEnsureBinaryEmitsBannerOnInstall(t *testing.T) {
 	_, err := EnsureBinary(context.Background(), home, "", true, buf)
 
 	if !errors.Is(err, err) && err == nil {
-		t.Fatal("expected an install failure without go toolchain — got nil")
+		t.Fatal("expected an install failure without go toolchain - got nil")
 	}
 
 	if buf.Len() == 0 {
@@ -98,7 +98,7 @@ func TestEnsureBinaryEmitsBannerOnInstall(t *testing.T) {
 
 func TestPathDiscoverableAgreesWithLookPath(t *testing.T) {
 	if PATHDiscoverable() {
-		t.Log("dlv is on PATH — nothing to assert")
+		t.Log("dlv is on PATH - nothing to assert")
 		return
 	}
 

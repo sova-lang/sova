@@ -12,21 +12,8 @@ import (
 	"runtime"
 )
 
-// PinnedVersion is the dlv release the Sova backend adapter is
-// verified against. Bump in lockstep with any DAP-layer changes
-// that need a newer dlv; auto-install pulls this exact tag.
 const PinnedVersion = "v1.27.0"
 
-// EnsureBinary returns a path to a dlv binary Sova can invoke.
-// Lookup order:
-//
-//  1. Explicit override (caller-supplied).
-//  2. $SOVA_HOME/tools/dlv-<PinnedVersion> — a prior auto-install.
-//  3. dlv on $PATH — user-managed install.
-//  4. Auto-install via `go install` into $SOVA_HOME/tools, if allowAutoInstall.
-//     The friendly one-line banner goes to notice (usually os.Stderr).
-//
-// Returns an error only when all four paths fail.
 func EnsureBinary(ctx context.Context, sovaHome, override string, allowAutoInstall bool, notice io.Writer) (string, error) {
 	if override != "" {
 		if _, err := os.Stat(override); err != nil {
@@ -75,7 +62,7 @@ func installPinned(ctx context.Context, toolsDir, pinnedPath string) error {
 	}
 
 	if _, err := exec.LookPath("go"); err != nil {
-		return errors.New("delve: cannot auto-install — go toolchain not on PATH")
+		return errors.New("delve: cannot auto-install - go toolchain not on PATH")
 	}
 
 	stageDir, err := os.MkdirTemp("", "sova-dlv-install-*")

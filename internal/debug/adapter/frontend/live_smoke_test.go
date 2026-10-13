@@ -15,15 +15,6 @@ import (
 	"sova/internal/debug/browser"
 )
 
-// TestLiveChromiumEndToEnd spawns a real Chromium via rod, drives
-// it through initialize/launch/setBreakpoints/disconnect against
-// a tiny hand-served page, and asserts the CDP round-trip works.
-//
-// Requires Chromium on PATH. Gated behind the 'livesmoke' build
-// tag so CI without a headless browser installed doesn't hang.
-// Run manually:
-//
-//	go test ./internal/debug/adapter/frontend/... -tags=livesmoke -run TestLiveChromiumEndToEnd -v
 func TestLiveChromiumEndToEnd(t *testing.T) {
 	if _, err := findChromium(); err != nil {
 		t.Skipf("no chromium/chrome on PATH: %v (this test refuses to trigger rod's auto-download in a smoke run)", err)
@@ -104,6 +95,7 @@ func TestLiveChromiumEndToEnd(t *testing.T) {
 		if err != nil && err != context.Canceled {
 			t.Fatalf("adapter loop: %v", err)
 		}
+
 	case <-time.After(20 * time.Second):
 		t.Fatal("adapter did not shut down after disconnect")
 	}

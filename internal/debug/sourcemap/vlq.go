@@ -1,8 +1,3 @@
-// Package sourcemap parses and queries Source Map v3 files emitted
-// by the Sova JavaScript codegen. The write side lives in
-// internal/codegen/javascript/jsgen; this package is deliberately
-// symmetric so we can round-trip a mapping through the encoder and
-// the decoder in a unit test.
 package sourcemap
 
 import "fmt"
@@ -29,11 +24,6 @@ const (
 	vlqContinuationBit = vlqBase
 )
 
-// DecodeVLQ pulls one signed base-64 VLQ value off the front of s
-// and returns it along with the remaining, undrained string. Errors
-// out on non-alphabet characters or truncated (continuation-bit
-// still set at end-of-input) sequences — callers relying on those
-// invariants should treat those as "malformed source map".
 func DecodeVLQ(s string) (int, string, error) {
 	var result int
 	shift := 0

@@ -7,8 +7,6 @@ import (
 	"sova/internal/debug/sourcemap"
 )
 
-// TestRunOnCompleteMap builds a map that has ONE mapping per line
-// in each source. Every sampled position should round-trip.
 func TestRunOnCompleteMap(t *testing.T) {
 	sm := &sourcemap.SourceMap{
 		Version: 3,
@@ -20,8 +18,6 @@ func TestRunOnCompleteMap(t *testing.T) {
 		},
 	}
 
-	// One mapping per (source, line) — the sampler picks column 0..maxCol,
-	// and the query snaps back to the mapping at column 0.
 	for i, src := range sm.Sources {
 		for line := 1; line <= 3; line++ {
 			if src == "b.sova" && line > 1 {
@@ -48,8 +44,6 @@ func TestRunOnCompleteMap(t *testing.T) {
 		t.Fatalf("expected samples, got 0")
 	}
 
-	// With mapping at col 0 on every line and samples across col
-	// 0..maxCol, every sample should snap back to (line, 0).
 	if r.ForwardResolved != r.TotalSampled {
 		t.Errorf("expected all samples to resolve forward; got %d/%d", r.ForwardResolved, r.TotalSampled)
 	}
@@ -59,7 +53,6 @@ func TestRunOnCompleteMap(t *testing.T) {
 	}
 }
 
-// TestRunOnEmptyMap: no segments, no samples resolve.
 func TestRunOnEmptyMap(t *testing.T) {
 	sm := &sourcemap.SourceMap{
 		Version:        3,

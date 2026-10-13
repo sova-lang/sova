@@ -1,8 +1,3 @@
-// Package wiretrace is the Phase-5 regression harness for the
-// X-Sova-Wire-Trace propagation compiler-side plumbing. It
-// compiles a two-file wire fixture and asserts the emitted
-// output.go / output.js carry the runtime hooks the debugger
-// adapters key off of.
 package wiretrace
 
 import (
@@ -83,7 +78,7 @@ func TestGoWireHandlerBuildsCleanly(t *testing.T) {
 	build.Stdout = &out
 	build.Stderr = &out
 	if err := build.Run(); err != nil {
-		t.Fatalf("go build failed — trace-helper emit produced invalid Go:\n%s", out.String())
+		t.Fatalf("go build failed - trace-helper emit produced invalid Go:\n%s", out.String())
 	}
 }
 

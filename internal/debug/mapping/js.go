@@ -8,11 +8,6 @@ import (
 	"sova/internal/debug/sourcemap"
 )
 
-// JSMapper is the frontend adapter's Mapper — walks a Source
-// Map v3 index for position translation and a sidecar Doc for
-// sym / scope / type resolution. Either side may be nil; the
-// Mapper degrades gracefully (returns ok=false instead of
-// panicking).
 type JSMapper struct {
 	sm      *sourcemap.SourceMap
 	smIndex *sourcemap.Index
@@ -23,8 +18,6 @@ type JSMapper struct {
 	scopes []ScopeInfo
 }
 
-// NewJS wires a source-map + sidecar into a JS-side Mapper.
-// Either argument can be nil.
 func NewJS(sm *sourcemap.SourceMap, doc *sidecar.Doc) *JSMapper {
 	m := &JSMapper{sm: sm, doc: doc}
 	if sm != nil {
@@ -49,11 +42,6 @@ func NewJS(sm *sourcemap.SourceMap, doc *sidecar.Doc) *JSMapper {
 	return m
 }
 
-// SovaToTarget resolves a Sova position to a JS position via
-// the source map. The Sova path is looked up by exact match,
-// suffix, then basename — matches the fallback ladder DAP
-// IDEs use when they send absolute paths for source that the
-// map recorded as relative.
 func (m *JSMapper) SovaToTarget(pos Position) (Position, bool) {
 	if m == nil || m.smIndex == nil || !pos.Valid() {
 		return Position{}, false
@@ -76,8 +64,6 @@ func (m *JSMapper) SovaToTarget(pos Position) (Position, bool) {
 	return Position{File: m.fileMarker, Line: gen.Line, Column: gen.Column}, true
 }
 
-// TargetToSova is the reverse — a JS position back into Sova.
-// Used to translate paused-frame positions for the IDE.
 func (m *JSMapper) TargetToSova(pos Position) (Position, bool) {
 	if m == nil || m.smIndex == nil || pos.Line <= 0 {
 		return Position{}, false
@@ -94,7 +80,6 @@ func (m *JSMapper) TargetToSova(pos Position) (Position, bool) {
 	return Position{File: orig.File, Line: orig.Line, Column: orig.Column}, true
 }
 
-// ResolveSym looks the mangled name up in the sidecar.
 func (m *JSMapper) ResolveSym(mangled string) (SymInfo, bool) {
 	if m == nil || m.doc == nil {
 		return SymInfo{}, false
@@ -113,10 +98,6 @@ func (m *JSMapper) ResolveSym(mangled string) (SymInfo, bool) {
 	}, true
 }
 
-// FindMangled searches the sidecar for the mangled emit-side
-// name of an original Sova identifier. When atFile / atLine
-// point at a paused position, the innermost enclosing scope
-// wins over outer ones so shadowing does what it should.
 func (m *JSMapper) FindMangled(original, atFile string, atLine int) (string, bool) {
 	if m == nil || m.doc == nil {
 		return "", false
@@ -180,7 +161,6 @@ func (m *JSMapper) FindMangled(original, atFile string, atLine int) (string, boo
 	return "", false
 }
 
-// Scopes returns the flat scope list.
 func (m *JSMapper) Scopes() []ScopeInfo {
 	if m == nil {
 		return nil
@@ -189,7 +169,6 @@ func (m *JSMapper) Scopes() []ScopeInfo {
 	return m.scopes
 }
 
-// Sources returns the source paths declared in the map.
 func (m *JSMapper) Sources() []string {
 	if m == nil || m.sm == nil {
 		return nil
@@ -198,9 +177,6 @@ func (m *JSMapper) Sources() []string {
 	return m.sm.Sources
 }
 
-// ReactiveFields lifts the sidecar's Reactive list into the
-// target-agnostic shape adapters consume. Empty when no doc
-// is loaded.
 func (m *JSMapper) ReactiveFields() []ReactiveFieldInfo {
 	if m == nil || m.doc == nil {
 		return nil
@@ -219,8 +195,6 @@ func (m *JSMapper) ReactiveFields() []ReactiveFieldInfo {
 	return out
 }
 
-// TargetFileMarker is the generated-file name (usually
-// "output.js") the Mapper considers 'the target'.
 func (m *JSMapper) TargetFileMarker() string {
 	if m == nil {
 		return ""

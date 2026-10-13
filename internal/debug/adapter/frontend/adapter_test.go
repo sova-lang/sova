@@ -88,6 +88,7 @@ func TestSkeletonHappyPath(t *testing.T) {
 		if err != nil {
 			t.Fatalf("adapter loop: %v", err)
 		}
+
 	case <-time.After(2 * time.Second):
 		t.Fatal("adapter did not shut down after disconnect")
 	}

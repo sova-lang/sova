@@ -180,7 +180,7 @@ func TestBackendSkipsSovaWireTraceWhenEvaluateEmpty(t *testing.T) {
 	dap.WriteMessage(dlvSideWrite, payload(t, map[string]any{
 		"seq": 300, "type": "response", "request_seq": stackSeq,
 		"success": true, "command": "stackTrace",
-		"body":    map[string]any{"stackFrames": []any{map[string]any{"id": 99}}},
+		"body": map[string]any{"stackFrames": []any{map[string]any{"id": 99}}},
 	}))
 
 	evalReq := readFrameFrom(t, dlvSideBuf, 3*time.Second)
@@ -192,7 +192,7 @@ func TestBackendSkipsSovaWireTraceWhenEvaluateEmpty(t *testing.T) {
 	dap.WriteMessage(dlvSideWrite, payload(t, map[string]any{
 		"seq": 400, "type": "response", "request_seq": evalSeq,
 		"success": true, "command": "evaluate",
-		"body":    map[string]any{"result": `""`, "type": "string"},
+		"body": map[string]any{"result": `""`, "type": "string"},
 	}))
 
 	if ev := waitForSovaWireTrace(t, adapterOut, 500*time.Millisecond); ev != nil {

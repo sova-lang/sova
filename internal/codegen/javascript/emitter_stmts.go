@@ -967,12 +967,6 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 	}
 
 	var sb strings.Builder
-	// classMappings collects (offset-in-sb → Sova position) pairs
-	// for every method-body statement we emit. At the end we pass
-	// them into jsgen.RawPositioned so the source-map builder can
-	// plant per-statement mappings inside the class body — without
-	// this, the entire class emits as one Raw block and a debugger
-	// breakpoint anywhere inside snaps to the class header.
 	var classMappings []jsgen.NestedMap
 
 	if parentClass != "" {

@@ -92,9 +92,6 @@ func runBackend(pc *PassContext, name string) error {
 	}
 
 	emitter, polyfixRequire := backend.Build()
-	// DebugSymbols follows the caller's opt-in. Dev / watch always
-	// emit debug info; prod builds only when the CLI flag was set.
-	// The BuildConfig sitting in the cache carries the answer.
 	debugInfo := true
 	if raw, ok := pc.Cache["build_config"]; ok {
 		if cfg, ok := raw.(interface{ DebugInfoValue() bool }); ok {

@@ -66,7 +66,6 @@ func (f *File) RenderWithSourceMap() (string, *SourceMap) {
 			continue
 		}
 
-		// Top-level mapping — one per statement, first character.
 		if f.sourceMapBuilder != nil && stmt.pos != nil {
 			f.sourceMapBuilder.AddMappingWithName(
 				stmt.pos.SourceFile,
@@ -76,13 +75,6 @@ func (f *File) RenderWithSourceMap() (string, *SourceMap) {
 			)
 		}
 
-		// Render + collect every nested Statement's byte offset so
-		// we can plant a mapping at each one. Previously we mapped
-		// only the top of a statement, meaning a 300-line class
-		// emitted ONE mapping — a debugger breakpoint anywhere in
-		// its body would snap to the class header. With per-nested
-		// mappings a breakpoint on any body line lands on the
-		// correct Sova line.
 		rendered, nested := stmt.RenderPositioned()
 		if needsSemicolon(stmt) {
 			rendered += ";"
@@ -91,10 +83,6 @@ func (f *File) RenderWithSourceMap() (string, *SourceMap) {
 		lines = append(lines, rendered)
 
 		if f.sourceMapBuilder != nil {
-			// Walk the rendered output byte-by-byte, adding a
-			// nested mapping when we reach its recorded offset.
-			// Nested list is in ascending-offset order (compound
-			// items record left-to-right, top-down).
 			nestedIdx := 0
 			for i := 0; i < len(rendered); i++ {
 				for nestedIdx < len(nested) && nested[nestedIdx].ByteOffset == i {
@@ -110,8 +98,6 @@ func (f *File) RenderWithSourceMap() (string, *SourceMap) {
 				f.sourceMapBuilder.AdvanceGeneratedPosition(string(rendered[i]))
 			}
 
-			// Drain any nested mappings that landed exactly at end
-			// of buffer.
 			for nestedIdx < len(nested) {
 				f.sourceMapBuilder.AddMappingWithName(
 					nested[nestedIdx].Pos.SourceFile,

@@ -106,14 +106,20 @@ func TestMuxNoCorrelationOnlyOneSideSeen(t *testing.T) {
 }
 
 func wireTraceEmitter() (ChildFactory, func(*testing.T, string, int)) {
-	inC := make(chan struct{ trace string; tid int }, 4)
+	inC := make(chan struct {
+		trace string
+		tid   int
+	}, 4)
 
 	fire := func(t *testing.T, trace string, tid int) {
 		t.Helper()
 		select {
-		case inC <- struct{ trace string; tid int }{trace, tid}:
+		case inC <- struct {
+			trace string
+			tid   int
+		}{trace, tid}:
 		default:
-			t.Fatalf("wire-trace emitter buffer full — test bug")
+			t.Fatalf("wire-trace emitter buffer full - test bug")
 		}
 	}
 

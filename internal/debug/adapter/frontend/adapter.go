@@ -1,13 +1,3 @@
-// Package frontend hosts the DAP <-> CDP bridge that lets an
-// IDE debug the browser side of a Sova program. This is Phase 2
-// of PLAN-debugger.md.
-//
-// Milestone A landed the skeleton: initialize / launch / threads
-// / disconnect route through, a real Chromium spawns, and the
-// wiring is exercised end-to-end by an in-process test that
-// swaps in a fake browser. Subsequent milestones layer
-// breakpoints, stack frames, variables, and Sova-expression
-// evaluate on top.
 package frontend
 
 import (
@@ -29,16 +19,6 @@ import (
 	"sova/internal/debug/sourcemap"
 )
 
-// Options configures an adapter run. Reader / Writer are
-// typically wired to os.Stdin / os.Stdout so the IDE can spawn
-// the adapter as a stdio child. Exactly one of Browser or
-// NewBrowser must be set: Browser is the shortcut tests use to
-// inject a fake up front; NewBrowser is what production code
-// hands in so the adapter can construct the real browser at
-// launch time and honour the launch-args headless override.
-// Logger, if set, receives adapter-side diagnostics — never
-// bounce these back through Writer, which is reserved for DAP
-// frames.
 type Options struct {
 	Reader io.Reader
 
@@ -51,9 +31,6 @@ type Options struct {
 	Logger func(format string, args ...any)
 }
 
-// Run drives the adapter until the client disconnects, the
-// reader returns EOF, or ctx is cancelled. Blocks the calling
-// goroutine.
 func Run(ctx context.Context, opts Options) error {
 	if opts.Reader == nil || opts.Writer == nil {
 		return errors.New("frontend: Reader and Writer are required")
@@ -73,6 +50,7 @@ func Run(ctx context.Context, opts Options) error {
 		varRefTable: map[int]varRefEntry{},
 		browser:     opts.Browser,
 	}
+
 	if a.log == nil {
 		a.log = func(string, ...any) {}
 	}
@@ -102,7 +80,7 @@ type adapter struct {
 	bpMu       sync.Mutex
 	bpBySource map[string][]string
 
-	pausedMu    sync.Mutex
+	pausedMu     sync.Mutex
 	pausedFrames []frameEntry
 	nextFrameID  int
 
@@ -281,27 +259,8 @@ func (a *adapter) handleLaunch(ctx context.Context, req *dap.Request) error {
 	return a.respondOK(req, nil)
 }
 
-// reactiveBindingName is the CDP Runtime binding we register
-// so the compiler-emitted setter hook has somewhere to fire.
 const reactiveBindingName = "__sovaDebugReactiveBinding"
 
-// installReactiveHook plants the JS-side glue that turns every
-// reactive-field write into a debugger observation. Two steps:
-//
-//  1. Registering a CDP binding named __sovaDebugReactiveBinding
-//     via Runtime.addBinding — this gives the browser a global
-//     function of that name that, when called with a string arg,
-//     fires a Runtime.bindingCalled event our adapter subscribes
-//     to via OnBindingCalled.
-//  2. Installing globalThis.__sovaDebugReactiveChange — the hook
-//     the compiler-generated setter calls (see the JS emit in
-//     internal/codegen/javascript/emitter_stmts.go). It
-//     JSON-serialises the change and pipes it through the CDP
-//     binding so we don't lose values across the JS <-> Go
-//     boundary.
-//
-// If either half fails, reactive-observation quietly degrades to
-// off — the rest of the debugger keeps working.
 func (a *adapter) installReactiveHook(ctx context.Context) error {
 	if err := a.browser.AddBinding(ctx, reactiveBindingName); err != nil {
 		return fmt.Errorf("addBinding %s: %w", reactiveBindingName, err)
@@ -330,19 +289,6 @@ func (a *adapter) installReactiveHook(ctx context.Context) error {
 	return nil
 }
 
-// handleSovaReactiveFields is the mux-facing surface for
-// Phase 6 M-B: returns the sidecar's static catalogue of every
-// @reactive field the compiler knows about so an IDE plugin can
-// render the list (or use it to install "break on mutation"
-// filters). Payload shape:
-//
-//   { "fields": [
-//       {"owner": "...", "field": "...",
-//        "setter": "...", "observer": "..."},
-//       ...
-//   ] }
-//
-// Empty fields array when no sidecar / no mapper.
 func (a *adapter) handleSovaReactiveFields(req *dap.Request) error {
 	fields := []map[string]any{}
 	if a.mapper != nil {
@@ -359,18 +305,6 @@ func (a *adapter) handleSovaReactiveFields(req *dap.Request) error {
 	return a.respondOK(req, map[string]any{"fields": fields})
 }
 
-// handleSovaComposableTree is the Phase 6 M-C surface. It
-// asks the running app's Strix runtime for a snapshot of the
-// mounted composable tree via a well-known JS hook:
-//
-//   globalThis.__strixDebugTree && __strixDebugTree()
-//
-// When Strix installs that hook (a straightforward
-// runtime-side change), IDE plugins consuming this request
-// get a JSON tree of every mounted component. Until then the
-// response body has tree=null + installed=false so callers
-// can render 'the Strix debug hook isn't loaded' without a
-// hard failure.
 func (a *adapter) handleSovaComposableTree(ctx context.Context, req *dap.Request) error {
 	if !a.launched || a.browser == nil {
 		return a.respondOK(req, map[string]any{"tree": nil, "installed": false, "reason": "not launched"})
@@ -406,10 +340,6 @@ func (a *adapter) handleSovaComposableTree(ctx context.Context, req *dap.Request
 	return a.respondOK(req, body)
 }
 
-// onReactiveBinding is invoked once per Runtime.bindingCalled
-// event whose name is reactiveBindingName. Decodes the JSON
-// payload into a DAP event body and pushes 'sova-reactive-change'
-// to the IDE. Non-matching bindings pass through silently.
 func (a *adapter) onReactiveBinding(ctx context.Context, name, payload string) {
 	if name != reactiveBindingName {
 		return
@@ -480,13 +410,6 @@ func (a *adapter) onPaused(ctx context.Context, ev browser.PausedEvent) {
 	}
 }
 
-// emitWireTraceIfAny runs an evaluate-on-frame in the paused
-// JS context asking globalThis.__sovaCurrentWireTrace() for the
-// current wire-trace id and fires a custom DAP 'sova-wire-trace'
-// event when it returns a non-empty string. Best-effort: any
-// error means no trace surfaced, no event emitted. The mux
-// (Phase 5 M-C) consumes these events to correlate with the
-// backend's pause on the matching trace.
 func (a *adapter) emitWireTraceIfAny(ctx context.Context, callFrameID string) {
 	ro, err := a.browser.EvaluateOnCallFrame(ctx, callFrameID,
 		"(typeof globalThis!=='undefined' && globalThis.__sovaCurrentWireTrace) ? globalThis.__sovaCurrentWireTrace() : ''")
@@ -508,10 +431,6 @@ func (a *adapter) emitWireTraceIfAny(ctx context.Context, callFrameID string) {
 	}
 }
 
-// extractStringValue pulls a JS string out of a CDP remote
-// object. Description carries the quoted form ("abc"); Value
-// (raw JSON) carries "abc". Either shape works, both give us
-// abc after stripping.
 func extractStringValue(ro *browser.CDPRemoteObject) string {
 	if ro == nil {
 		return ""

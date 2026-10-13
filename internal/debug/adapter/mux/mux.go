@@ -1,36 +1,3 @@
-// Package mux is Phase 4 of PLAN-debugger.md — one DAP server
-// the IDE talks to, two child DAP adapters (frontend + backend)
-// internally, and the routing / thread namespacing / capability
-// merging that makes them look like a single debug target.
-//
-// The frontend adapter (internal/debug/adapter/frontend) drives
-// Chromium via CDP; the backend adapter
-// (internal/debug/adapter/backend) drives a Go process via dlv.
-// Both already speak DAP as a peer. Mux runs both in-process
-// with io.Pipe stdios, wires an IDE-facing DAP surface on top,
-// and dispatches every frame to the right side.
-//
-// Design:
-//
-//   * Every request the IDE sends is inspected. Some are
-//     handled by mux itself (initialize, threads, disconnect —
-//     they merge across sides). Some are routed to exactly one
-//     child by threadId (stackTrace, scopes, variables, etc.).
-//     Some are broadcast to both children with a merged
-//     response (setBreakpoints — either side may claim the
-//     source).
-//   * Every event or response a child emits is inspected.
-//     Backend-side threadIds get +BackendThreadOffset before
-//     going to the IDE so they can't collide with the
-//     frontend's synthetic thread 1.
-//   * Sequence numbers between mux and children are decoupled:
-//     mux uses its own counter for outgoing seq to each child,
-//     and remembers a table from child_seq -> ide_seq so
-//     request_seq round-trips correctly.
-//
-// M-A ships initialize / launch / disconnect / threads with the
-// merge machinery; per-side routing of thread-scoped requests
-// lands in M-B.
 package mux
 
 import (
@@ -45,23 +12,10 @@ import (
 	"sova/internal/debug/dap"
 )
 
-// BackendThreadOffset shifts every backend-side threadId before
-// mux forwards it to the IDE, so a backend goroutine numbered 1
-// doesn't collide with the frontend's synthetic thread 1. Also
-// used in reverse when routing IDE requests: threadId >= offset
-// implies backend.
 const BackendThreadOffset = 10000
 
-// ChildFactory spawns a child DAP adapter that reads DAP frames
-// off r and writes them to w. Blocks the calling goroutine until
-// the child returns (typical DAP-loop shape). Errors propagate
-// to mux which shuts the session down.
 type ChildFactory func(ctx context.Context, r io.Reader, w io.Writer) error
 
-// Options configures a Run. Frontend / Backend must both be set
-// — mux always runs both. If a project has only one side, the
-// caller should invoke sova debug frontend or sova debug backend
-// directly instead.
 type Options struct {
 	Reader io.Reader
 
@@ -74,8 +28,6 @@ type Options struct {
 	Logger func(format string, args ...any)
 }
 
-// Run drives the mux until ctx is cancelled, the IDE disconnects,
-// or either child fails terminally.
 func Run(ctx context.Context, opts Options) error {
 	if opts.Reader == nil || opts.Writer == nil {
 		return errors.New("mux: Reader and Writer are required")
@@ -162,11 +114,6 @@ type mux struct {
 	traces  map[string]*wireTraceState
 }
 
-// wireTraceState tracks one X-Sova-Wire-Trace id as it appears
-// on both sides. When both frontend and backend have reported a
-// pause carrying this trace, the mux emits a correlated
-// 'output' event so the IDE's debug console shows the two
-// pauses as related.
 type wireTraceState struct {
 	frontendSeen     bool
 	frontendThreadID int
@@ -182,20 +129,15 @@ type framedMessage struct {
 	err     error
 }
 
-// pendingIDE tracks a merge-needing IDE request in flight to
-// both children. Each of frontSeq / backSeq is the seq we sent
-// to that child; when a response comes back with request_seq
-// equal to one of them, we record the child's body and check
-// completeness.
 type pendingIDE struct {
-	ideSeq     int
-	command    string
-	needFront  bool
-	needBack   bool
-	frontResp  *dap.Response
-	backResp   *dap.Response
-	frontSeq   int
-	backSeq    int
+	ideSeq    int
+	command   string
+	needFront bool
+	needBack  bool
+	frontResp *dap.Response
+	backResp  *dap.Response
+	frontSeq  int
+	backSeq   int
 }
 
 func readFramesInto(r *bufio.Reader) <-chan framedMessage {
@@ -328,11 +270,6 @@ func (m *mux) handleIDEFrame(payload []byte) {
 	}
 }
 
-// dispatchByThreadID routes a request whose arguments carry a
-// threadId. Backend-owned threads (id >= BackendThreadOffset)
-// go to backend after the offset is subtracted; anything else
-// goes to frontend. If no threadId is present, falls back to a
-// broadcast so unusual clients still see some behaviour.
 func (m *mux) dispatchByThreadID(ideSeq int, command string, payload []byte, msg map[string]any) {
 	args, _ := msg["arguments"].(map[string]any)
 
@@ -369,9 +306,6 @@ func extractThreadID(args map[string]any) (int, bool) {
 	return 0, false
 }
 
-// dispatchToSide forwards a request to exactly one child and
-// records that only that side needs to respond before mux
-// forwards a response to the IDE.
 func (m *mux) dispatchToSide(ideSeq int, command string, payload []byte, target side) {
 	childSeq := m.takeSeq()
 
@@ -396,8 +330,6 @@ func (m *mux) dispatchToSide(ideSeq int, command string, payload []byte, target 
 	m.writeChildReseq(dst, payload, childSeq)
 }
 
-// dispatchMergeBoth forwards one IDE request to both children
-// and waits for both responses before answering the IDE.
 func (m *mux) dispatchMergeBoth(ideSeq int, command string, payload []byte) {
 	frontSeq := m.takeSeq()
 	backSeq := m.takeSeq()
@@ -420,11 +352,6 @@ func (m *mux) dispatchMergeBoth(ideSeq int, command string, payload []byte) {
 	m.writeChildReseq(m.backIn, payload, backSeq)
 }
 
-// dispatchLaunch splits launch args into { frontend: {...},
-// backend: {...} } and sends each half to the corresponding
-// child. Missing halves get an empty {} so the child still sees
-// a launch request. Mux waits for both responses before it
-// answers the IDE.
 func (m *mux) dispatchLaunch(ideSeq int, msg map[string]any) {
 	args, _ := msg["arguments"].(map[string]any)
 	if args == nil {
@@ -463,9 +390,6 @@ func (m *mux) dispatchLaunch(ideSeq int, msg map[string]any) {
 	writeRequest(m.backIn, backSeq, "launch", backArgs)
 }
 
-// dispatchBroadcast forwards the request to both children and
-// takes the first successful response. M-B will replace the
-// "broadcast" default with proper per-command routing.
 func (m *mux) dispatchBroadcast(ideSeq int, command string, payload []byte) {
 	frontSeq := m.takeSeq()
 	backSeq := m.takeSeq()
@@ -661,11 +585,6 @@ func (m *mux) mergeBody(command string, frontBody, backBody any, front, back *da
 	}
 }
 
-// mergeBreakpointBodies concatenates the breakpoints arrays
-// from both sides. Each child was asked to place BPs; a child
-// that couldn't match the source returned an empty (or error)
-// entry. Concatenation is the sensible union — the IDE just
-// wants to see which of its requested breakpoints stuck.
 func mergeBreakpointBodies(frontBody, backBody any) map[string]any {
 	all := []any{}
 
@@ -775,12 +694,6 @@ func (m *mux) handleChildEvent(msg map[string]any, from side) {
 	m.writeIDEFrame(msg)
 }
 
-// ingestWireTraceEvent absorbs a sova-wire-trace event from
-// either child, updates the trace bookkeeping, and — when both
-// sides have reported the same trace — emits a DAP 'output'
-// event that names the pair for the IDE's debug console. The
-// original custom event never reaches the IDE; the mux is the
-// only intended consumer.
 func (m *mux) ingestWireTraceEvent(msg map[string]any, from side) {
 	body, _ := msg["body"].(map[string]any)
 	if body == nil {
@@ -825,7 +738,7 @@ func (m *mux) ingestWireTraceEvent(msg map[string]any, from side) {
 	}
 
 	line := fmt.Sprintf(
-		"[wire=%s] frontend paused on thread %d ↔ backend paused on thread %d — one request, two frames\n",
+		"[wire=%s] frontend paused on thread %d ↔ backend paused on thread %d - one request, two frames\n",
 		trace, front, back,
 	)
 

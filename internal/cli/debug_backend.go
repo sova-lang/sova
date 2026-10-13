@@ -41,7 +41,7 @@ Requires dlv on $PATH. Auto-install lands in a later milestone.`,
 
 			mapper, err := loadBackendMapper(projectRoot, outputDir)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "sova debug backend: %v — running as pure proxy without translation\n", err)
+				fmt.Fprintf(os.Stderr, "sova debug backend: %v - running as pure proxy without translation\n", err)
 			}
 
 			sovaHome, err := pkgmgr.SovaHome()

@@ -12,9 +12,9 @@ import (
 
 func TestNewBrowserReceivesHeadlessFromLaunchArgs(t *testing.T) {
 	cases := []struct {
-		name          string
-		headlessArg   any
-		wantHeadless  bool
+		name         string
+		headlessArg  any
+		wantHeadless bool
 	}{
 		{"omitted -> default headless true", nil, true},
 		{"true", true, true},

@@ -1,29 +1,3 @@
-// Package backend hosts the DAP-to-DAP bridge that lets an IDE
-// debug the Go side of a Sova program by forwarding through a
-// dlv dap subprocess. This is Phase 3 of PLAN-debugger.md.
-//
-// Milestone B landed the pure-proxy skeleton. Milestone C layers
-// the translations that actually add value on top of it — those
-// that dlv itself cannot do:
-//
-//   * IDE -> dlv: evaluate has its expression's leading
-//     identifier rewritten from Sova to the emitted Go name
-//     via mapping.GoMapper.FindMangled, so 'msg.length' becomes
-//     '<mangled>.length' before dlv sees it.
-//
-//   * dlv -> IDE: variables responses have each variable's
-//     mangled name shown as its Sova original + Sova type via
-//     mapping.GoMapper.ResolveSym; evaluateName gets populated
-//     with the Sova identifier so watch-add round-trips.
-//
-// setBreakpoints and stackTrace pass through untouched: the
-// Phase-1 //line pragmas already put .sova entries into DWARF,
-// so dlv sets breakpoints on Sova files natively and reports
-// stack frames in Sova source terms without help.
-//
-// Frames the adapter doesn't recognise pass through byte-
-// identical, so the surface stays a proxy — we intercept only
-// what we translate.
 package backend
 
 import (
@@ -40,13 +14,6 @@ import (
 	"sova/internal/debug/mapping"
 )
 
-// Options configures an adapter run. Reader / Writer speak DAP
-// with the IDE (typically os.Stdin / os.Stdout). Delve is the
-// far-side peer already connected and DAP-ready — production
-// code hands in a *delve.Client; tests use an in-memory pipe so
-// the adapter can be exercised without a real dlv. Mapper, when
-// non-nil, enables Sova <-> Go translation; leaving it nil
-// degrades cleanly to milestone B's pure-proxy behaviour.
 type Options struct {
 	Reader io.Reader
 
@@ -59,10 +26,6 @@ type Options struct {
 	Logger func(format string, args ...any)
 }
 
-// Run drives the bidirectional forward until either side closes
-// or ctx is cancelled. Blocks the calling goroutine. Returns
-// nil on clean IDE disconnect; otherwise the first error either
-// side reported.
 func Run(ctx context.Context, opts Options) error {
 	if opts.Reader == nil || opts.Writer == nil {
 		return errors.New("backend: Reader and Writer are required")
@@ -100,6 +63,7 @@ func Run(ctx context.Context, opts Options) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -123,10 +87,6 @@ type adapter struct {
 	nextProbeSeq int
 }
 
-// probeSeqBase is a large offset added to every internal probe
-// sequence number so it can't collide with anything the IDE
-// might use. If your IDE picks seq 900_000_000 as its own DAP
-// seq you have bigger problems than this collision.
 const probeSeqBase = 900_000_000
 
 func (a *adapter) ideToDelve() error {
@@ -189,11 +149,6 @@ func (a *adapter) delveToIDE() error {
 	}
 }
 
-// maybeAnswerLocally intercepts Sova-specific DAP requests
-// that dlv doesn't understand and answers them from the adapter
-// itself so the mux's broadcast+first-success routing gets a
-// well-formed response from both sides instead of a dlv error.
-// Returns true iff the frame was handled locally.
 func (a *adapter) maybeAnswerLocally(payload []byte) bool {
 	var msg map[string]any
 	if err := json.Unmarshal(payload, &msg); err != nil {
@@ -280,10 +235,6 @@ func (a *adapter) answerSovaReactiveFields(msg map[string]any) bool {
 	return true
 }
 
-// consumeProbeResponse routes dlv responses whose request_seq
-// belongs to an internal probe (>= probeSeqBase) to the
-// registered callback instead of forwarding to the IDE. Returns
-// true iff the frame was handled internally.
 func (a *adapter) consumeProbeResponse(payload []byte) bool {
 	var head struct {
 		Type       string `json:"type"`
@@ -311,11 +262,6 @@ func (a *adapter) consumeProbeResponse(payload []byte) bool {
 	return true
 }
 
-// maybeKickWireTraceProbe watches every frame forwarded to the
-// IDE for a stopped event and, when it sees one, fires an
-// asynchronous stackTrace -> evaluate chain against dlv to
-// resolve the current wire trace. On success, emits a custom
-// 'sova-wire-trace' event to the IDE with side='backend'.
 func (a *adapter) maybeKickWireTraceProbe(payload []byte) {
 	var head struct {
 		Type  string         `json:"type"`
@@ -656,9 +602,6 @@ func intAt(m map[string]any, key string) int {
 	return 0
 }
 
-// isDAPDisconnect returns true iff payload is a request with
-// command="disconnect". Used to trigger orderly shutdown after
-// the IDE asked to detach and dlv had a chance to respond.
 func isDAPDisconnect(payload []byte) bool {
 	var head struct {
 		Type    string `json:"type"`

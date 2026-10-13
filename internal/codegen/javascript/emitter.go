@@ -190,11 +190,6 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 		}
 	}
 
-	// Debug sidecar. Emitted alongside output.js / output.js.map
-	// when the pipeline was configured with debug info (dev mode
-	// always, prod only when `--with-debug-info` is set). Carries
-	// what Source Map v3 can't: Sova types, scope hierarchy, and
-	// reactive-field metadata. See PLAN-debugger.md Phase 0.2.
 	if ctx.DebugSymbols {
 		doc := sidecar.Build(sidecar.BuildInput{
 			Packages: ctx.Pkgs,

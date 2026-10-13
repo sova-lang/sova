@@ -6,9 +6,6 @@ import (
 	"sova/internal/ir"
 )
 
-// TestBuildEmptyInput verifies Build tolerates the minimum-shape
-// input (empty packages / no types / no names) and produces a
-// well-formed but empty doc.
 func TestBuildEmptyInput(t *testing.T) {
 	doc := Build(BuildInput{Target: "js"})
 
@@ -29,11 +26,6 @@ func TestBuildEmptyInput(t *testing.T) {
 	}
 }
 
-// TestBuildCapturesStructAndReactive exercises the walk over one
-// package with one struct type, one @reactive field, one plain
-// field, and one method. The resulting doc must contain type
-// info, a scope entry for the struct's declaration scope, and a
-// reactive-field row.
 func TestBuildCapturesStructAndReactive(t *testing.T) {
 	tt := ir.NewTypeTable(ir.NewIdAlloc())
 
@@ -95,9 +87,6 @@ func TestBuildCapturesStructAndReactive(t *testing.T) {
 	}
 }
 
-// TestDocJSONRoundTrip ensures a Doc survives ToJSON → Parse
-// intact. This is what the debug adapter does on the far side —
-// if fields don't survive the round-trip we lose them silently.
 func TestDocJSONRoundTrip(t *testing.T) {
 	doc := &Doc{
 		Version: SchemaVersion,

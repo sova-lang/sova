@@ -91,6 +91,7 @@ func TestPureProxyForwardsBothDirections(t *testing.T) {
 		if err != nil && err != io.EOF && err != context.Canceled {
 			t.Fatalf("adapter Run: %v", err)
 		}
+
 	case <-time.After(3 * time.Second):
 		t.Fatal("adapter did not shut down after disconnect")
 	}

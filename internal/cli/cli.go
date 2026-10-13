@@ -104,15 +104,6 @@ func newBuildCmd() *cobra.Command {
 
 			cfg.WithDebugInfo = withDebugInfo
 
-			// Coupling: --with-debug-info implies keeping DWARF
-			// in the linked binary. -ldflags="-s -w" strips both
-			// symbol tables AND DWARF, so leaving the strip
-			// default at true would drop every //line pragma we
-			// worked to emit. Only override when the user
-			// didn't explicitly ask for stripping — the exotic
-			// "small stripped binary that still carries pragmas
-			// nobody can reach" case is respected but not the
-			// default.
 			if withDebugInfo && !cmd.Flags().Changed("strip") {
 				stripDebug = false
 			}

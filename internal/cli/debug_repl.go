@@ -35,7 +35,7 @@ func newDebugReplCmd() *cobra.Command {
 		Long: `Attach a Chromium instance to a running Sova app, wait for a
 breakpoint (or type '.pause' to trigger one), then evaluate any
 Sova expression at the paused frame. The compiler-emitted
-sidecar handles identifier demangling — 'msg.length' resolves
+sidecar handles identifier demangling - 'msg.length' resolves
 through to the correct JS variable regardless of the emit's
 mangled names.
 
@@ -50,7 +50,7 @@ Anything else is evaluated as a Sova expression in the top
 paused frame (or in the global scope when not paused).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if url == "" {
-				return errors.New("--url is required — point the REPL at the URL your Sova app is served at")
+				return errors.New("--url is required - point the REPL at the URL your Sova app is served at")
 			}
 
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -58,7 +58,7 @@ paused frame (or in the global scope when not paused).`,
 
 			m, err := loadReplMapper(projectRoot, outputDir)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "sova debug repl: %v — Sova identifier demangling disabled\n", err)
+				fmt.Fprintf(os.Stderr, "sova debug repl: %v - Sova identifier demangling disabled\n", err)
 			}
 
 			b := browser.NewRod(browser.Options{Headless: !headed, BinaryPath: browserBin})
@@ -88,10 +88,10 @@ paused frame (or in the global scope when not paused).`,
 			})
 
 			if err := b.EnableDebugger(ctx); err != nil {
-				fmt.Fprintf(os.Stderr, "sova debug repl: Debugger.enable failed: %v — hover/pause may not work\n", err)
+				fmt.Fprintf(os.Stderr, "sova debug repl: Debugger.enable failed: %v - hover/pause may not work\n", err)
 			}
 
-			fmt.Fprintln(os.Stderr, "sova debug repl — type .help for commands, .quit to exit")
+			fmt.Fprintln(os.Stderr, "sova debug repl - type .help for commands, .quit to exit")
 			fmt.Fprint(os.Stderr, replPrompt)
 
 			scanner := bufio.NewScanner(os.Stdin)
@@ -124,7 +124,7 @@ paused frame (or in the global scope when not paused).`,
 	cmd.Flags().StringVar(&projectRoot, "project", "", "Sova project root (default: cwd)")
 	cmd.Flags().StringVar(&outputDir, "output-dir", ".output", "output directory containing output.js.map + output.js.sova-debug.json")
 	cmd.Flags().StringVar(&browserBin, "browser", "", "path to a Chromium/Chrome binary (default: auto-detected)")
-	cmd.Flags().BoolVar(&headed, "headed", true, "spawn Chromium with a visible window (default true — REPL usually wants a visible page)")
+	cmd.Flags().BoolVar(&headed, "headed", true, "spawn Chromium with a visible window (default true - REPL usually wants a visible page)")
 	return cmd
 }
 

@@ -49,9 +49,9 @@ func TestInitializeMergesCapabilities(t *testing.T) {
 
 func TestLaunchSplitsIntoFrontAndBack(t *testing.T) {
 	var (
-		mu           sync.Mutex
-		frontArgs    map[string]any
-		backArgs     map[string]any
+		mu        sync.Mutex
+		frontArgs map[string]any
+		backArgs  map[string]any
 	)
 
 	ide, out, done := runHarness(t,
@@ -171,8 +171,8 @@ func TestBackendStoppedEventGetsThreadOffset(t *testing.T) {
 }
 
 type harnessIDE struct {
-	toMux   *io.PipeWriter
-	toMuxR  *io.PipeReader
+	toMux  *io.PipeWriter
+	toMuxR *io.PipeReader
 }
 
 func closeHarness(t *testing.T, ide harnessIDE, done chan error) {
@@ -370,6 +370,7 @@ func stoppedEventChild(body map[string]any) ChildFactory {
 					Event:   "stopped",
 					Body:    body,
 				}
+
 				payload, _ = json.Marshal(ev)
 				_ = dap.WriteMessage(w, payload)
 			}
@@ -424,10 +425,6 @@ func waitResponse(t *testing.T, out *syncBuffer, command string, timeout time.Du
 	return dap.Response{}
 }
 
-// waitResponseSeq is waitResponse with a specific request_seq
-// filter — required when the test issues multiple requests with
-// the same command and the buffer holds prior responses that
-// would falsely match.
 func waitResponseSeq(t *testing.T, out *syncBuffer, command string, requestSeq int, timeout time.Duration) dap.Response {
 	t.Helper()
 

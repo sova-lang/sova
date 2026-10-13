@@ -1,13 +1,3 @@
-// Package mapcheck implements the round-trip verifier from Phase 0.1
-// of PLAN-debugger.md. It samples source positions across all Sova
-// files listed in a source map, resolves each forward (Sova → JS)
-// and backward (JS → Sova) through the map, and reports whether the
-// round-trip lands on the same mapping unit it started from.
-//
-// The verifier is diagnostic, not gatekeeping. Its output tells us
-// what fraction of positions our source maps cover and at what
-// granularity — knowledge Phase 0.2 (sidecar design) and every
-// downstream phase needs before touching a UI.
 package mapcheck
 
 import (
@@ -19,21 +9,12 @@ import (
 	"sova/internal/debug/sourcemap"
 )
 
-// Options controls how the verifier samples and reports.
 type Options struct {
-	// SamplesPerFile is how many random (line, col) positions to
-	// draw from each source file. Zero means "all lines, column 0".
 	SamplesPerFile int
 
-	// Seed makes sampling reproducible across runs. Zero uses a
-	// process-local seed (fine for interactive use; set for CI).
 	Seed uint64
 }
 
-// Report is what Run returns. Meant to be pretty-printed and
-// eyeballed — the fields carry both the raw counts and a
-// per-file breakdown so we can see which sources have thin
-// coverage.
 type Report struct {
 	TotalSampled          int
 	ForwardResolved       int
@@ -43,10 +24,6 @@ type Report struct {
 
 	PerFile []FileStats
 
-	// SampleGaps captures a handful of positions whose round-trip
-	// failed, with the source-side coordinates and what the reverse
-	// lookup returned instead. Capped at 10 entries so a bulk
-	// failure doesn't spam the terminal.
 	SampleGaps []GapExample
 }
 
@@ -55,7 +32,7 @@ type FileStats struct {
 	Sampled         int
 	ForwardResolved int
 	RoundTripped    int
-	Segments        int // how many segments the map has for this file
+	Segments        int
 }
 
 type GapExample struct {
@@ -66,15 +43,12 @@ type GapExample struct {
 	Explanation string
 }
 
-// Verifier holds the parsed map + index and runs samples on demand.
 type Verifier struct {
 	Map     *sourcemap.SourceMap
 	Index   *sourcemap.Index
 	Options Options
 }
 
-// New builds a Verifier from a parsed source map. Caller owns the
-// SourceMap; Verifier only holds a reference plus a query index.
 func New(sm *sourcemap.SourceMap, opts Options) *Verifier {
 	if opts.SamplesPerFile <= 0 {
 		opts.SamplesPerFile = 50
@@ -87,12 +61,6 @@ func New(sm *sourcemap.SourceMap, opts Options) *Verifier {
 	}
 }
 
-// Run walks every source in the map, draws SamplesPerFile positions
-// from each, and probes both directions of the mapping. Positions
-// are only sampled inside line ranges where the file's embedded
-// content actually has text; if the map didn't embed content, we
-// fall back to sampling lines 1..N for a heuristic N derived from
-// the highest OriginalLine seen for that source.
 func (v *Verifier) Run() Report {
 	if v == nil || v.Index == nil || v.Map == nil {
 		return Report{}
@@ -174,11 +142,6 @@ type probeOutcome struct {
 	reverseTo       sourcemap.Position
 }
 
-// probe walks one sample through both directions and classifies the
-// outcome. "Round-tripped" means the reverse landed on the SAME
-// mapping unit we snapped to going forward — Source Map v3 is
-// inherently lossy at the identifier level, so exact-position
-// equality is the wrong test.
 func (v *Verifier) probe(source string, line, col int) probeOutcome {
 	src := sourcemap.Position{File: source, Line: line, Column: col}
 
@@ -218,10 +181,6 @@ func (v *Verifier) probe(source string, line, col int) probeOutcome {
 	return out
 }
 
-// dimensionsFor tells the sampler how far up in (line, col) space to
-// draw from for the given source. Prefers the file's embedded
-// content; falls back to the highest OriginalLine any segment
-// mentions.
 func (v *Verifier) dimensionsFor(source string) (line, col int) {
 	if content, ok := v.Map.SourcesContentFor(source); ok {
 		lines := strings.Split(content, "\n")
@@ -235,7 +194,6 @@ func (v *Verifier) dimensionsFor(source string) (line, col int) {
 		return len(lines), maxCol
 	}
 
-	// Fallback: highest OriginalLine seen for that file.
 	max := 0
 	for _, seg := range v.Map.Segments {
 		if seg.HasSource && seg.Source == source && seg.OriginalLine > max {
@@ -257,9 +215,6 @@ func (v *Verifier) segmentCountFor(source string) int {
 	return n
 }
 
-// Format renders a Report as a human-readable multi-line string.
-// Structured output (JSON) can be added by callers as needed;
-// keeping this file interactive-focused.
 func (r Report) Format() string {
 	var b strings.Builder
 
