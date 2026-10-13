@@ -189,7 +189,7 @@ sova dev                                        # in one terminal
 sova debug frontend                             # speaks DAP on stdio
 ```
 
-Or from VS Code: install `vscode-extension/` (`npx vsce package && code --install-extension …`), press F5, pick "Debug Sova frontend". `launch.json` skeleton is contributed automatically; `url` is the only required field. `headless` in launch args now overrides the CLI default (`--headed` on the CLI still wins if explicitly passed).
+Or from VS Code: install the Sova extension (`vscode-sova`), press F5, pick "Debug Sova frontend". `launch.json` skeleton is contributed automatically; `url` is the only required field. `headless` in launch args now overrides the CLI default (`--headed` on the CLI still wins if explicitly passed).
 
 Wired DAP requests: `initialize`, `launch`, `configurationDone`, `setBreakpoints`, `threads`, `stackTrace`, `scopes`, `variables`, `evaluate`, `continue`, `next`, `stepIn`, `stepOut`, `pause`, `disconnect`. Package layout:
 
@@ -198,7 +198,7 @@ Wired DAP requests: `initialize`, `launch`, `configurationDone`, `setBreakpoints
 - `internal/debug/mapping` - target-agnostic `Mapper` interface + `JSMapper` (source-map + sidecar-backed). Phase 3 wires a `GoMapper` against the same interface.
 - `internal/debug/adapter/frontend` - the DAP <-> CDP bridge.
 - `internal/cli/debug_frontend.go` - the `sova debug frontend` subcommand.
-- `vscode-extension/` - VS Code extension shell (single JS file + language contribution + debugger contribution).
+- VS Code extension shell (language + debugger contribution), since moved into the `vscode-sova` repository.
 
 
 
@@ -358,7 +358,7 @@ Package layout:
 
 - `internal/debug/adapter/mux/mux.go` - the multiplexer. Reads DAP off IDE stdio, spawns both child adapters as goroutines with io.Pipe stdios, dispatches every frame, handles the four merge-both requests (initialize/launch/threads/disconnect) and per-threadId routing.
 - `internal/cli/debug.go` - bare `sova debug` invocation now runs the unified adapter; `sova debug frontend` and `sova debug backend` still exist as single-side entry points.
-- `vscode-extension/` - adds a `sova` debugger type with launch config wrapping `frontend` + `backend` sub-objects.
+- VS Code extension (now in `vscode-sova`) - adds a `sova` debugger type with launch config wrapping `frontend` + `backend` sub-objects.
 
 
 

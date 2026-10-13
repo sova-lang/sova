@@ -38,12 +38,7 @@ sova debug repl --url http://localhost:8080/   # interactive expression REPL
 
 ## VS Code
 
-Install the extension from `vscode-extension/`:
-
-```bash
-cd vscode-extension && npx vsce package
-code --install-extension sova-debugger-*.vsix
-```
+The debugger ships with the regular **Sova** VS Code extension (`DasDarki.sova`, repository `vscode-sova`), version 0.2.0 or later. It launches the adapter through the `sova.serverPath` setting.
 
 Then create `.vscode/launch.json`:
 
