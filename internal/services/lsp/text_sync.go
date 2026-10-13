@@ -54,3 +54,14 @@ func (s *Server) DidClose(ctx context.Context, params *protocol.DidCloseTextDocu
 	})
 	return nil
 }
+
+func (s *Server) DidChangeWatchedFiles(ctx context.Context, params *protocol.DidChangeWatchedFilesParams) error {
+	if params == nil || len(params.Changes) == 0 {
+		return nil
+	}
+
+	snap := s.session.Refresh()
+	s.logger.Debug("didChangeWatchedFiles", zap.Int("changes", len(params.Changes)), zap.Int64("snapshot", snap.ID))
+	s.scheduleDiagnostics(ctx, snap, "")
+	return nil
+}

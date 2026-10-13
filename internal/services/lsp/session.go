@@ -128,3 +128,9 @@ func (s *Session) HasOverlay(u uri.URI) bool {
 	_, ok := s.overlays[u]
 	return ok
 }
+
+func (s *Session) Refresh() *Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.newSnapshotLocked()
+}
