@@ -1,0 +1,20 @@
+package langbackend/codegen on test
+
+type MemberBox<T> {
+    value: T
+
+    func get(): T { return this.value }
+    func put(v: T): T {
+        this.value = v
+        return v
+    }
+}
+
+test "generic type method value keeps element type" {
+    let b = new MemberBox<int>(value: 15)
+    let f = b.get
+    assert f() + 2 == 17
+    let p = b.put
+    assert p(4) * 2 == 8
+    assert b.value == 4
+}

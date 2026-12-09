@@ -574,6 +574,7 @@ func lookupMethodOnType(c *compiler.CompilerContext, typID ir.TypID, methodName 
 		return nil
 	}
 
+	instanceSub := c.TypeUniverse.InstanceSubstitution(typID)
 	for _, m := range ty.Struct.Methods {
 		if m.Name != methodName {
 			continue
@@ -581,11 +582,17 @@ func lookupMethodOnType(c *compiler.CompilerContext, typID ir.TypID, methodName 
 
 		if m.Sym != 0 {
 			if ms, _ := lookupSymbol(c, m.Sym); ms != nil {
-				return ms
+				if len(instanceSub) == 0 {
+					return ms
+				}
+
+				substituted := *ms
+				substituted.Typ = c.TypeUniverse.Substitute(ms.Typ, instanceSub)
+				return &substituted
 			}
 		}
 
-		return &ir.Symbol{Name: m.Name, Typ: m.FuncTyp}
+		return &ir.Symbol{Name: m.Name, Typ: c.TypeUniverse.Substitute(m.FuncTyp, instanceSub)}
 	}
 
 	return nil

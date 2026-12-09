@@ -90,11 +90,15 @@ func formatTypeInner(tt *ir.TypeTable, id ir.TypID, seen map[ir.TypID]bool) stri
 
 		return head + ": " + formatTypeInner(tt, ty.Func.ReturnType, seen)
 	case ir.TK_Struct:
-		return qualifyName(ty.PackagePath, ty.Struct.Name)
+		return qualifyName(ty.PackagePath, ty.Struct.Name) + formatTypeArgs(tt, ty.TypeArgs, seen)
 	case ir.TK_Enum:
 		return qualifyName(ty.PackagePath, ty.Enum.Name)
 	case ir.TK_Interface:
-		return qualifyName(ty.PackagePath, ty.Interface.Name)
+		return qualifyName(ty.PackagePath, ty.Interface.Name) + formatTypeArgs(tt, ty.TypeArgs, seen)
+	case ir.TK_TypeParam:
+		if ty.ParamName != "" {
+			return ty.ParamName
+		}
 	}
 
 	if key := string(ty.Key); key != "" && !strings.HasPrefix(key, "!") {
@@ -102,6 +106,19 @@ func formatTypeInner(tt *ir.TypeTable, id ir.TypID, seen map[ir.TypID]bool) stri
 	}
 
 	return "<unresolved>"
+}
+
+func formatTypeArgs(tt *ir.TypeTable, args []ir.TypID, seen map[ir.TypID]bool) string {
+	if len(args) == 0 {
+		return ""
+	}
+
+	parts := make([]string, len(args))
+	for i, arg := range args {
+		parts[i] = formatTypeInner(tt, arg, seen)
+	}
+
+	return "<" + strings.Join(parts, ", ") + ">"
 }
 
 func qualifyName(pkgPath, name string) string {

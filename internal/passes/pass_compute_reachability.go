@@ -224,6 +224,20 @@ func (p *PassComputeReachability) markTypeID(pc *PassContext, typID ir.TypID) bo
 	}
 
 	changed := false
+	if ty.GenericBase != 0 {
+		if p.markTypeID(pc, ty.GenericBase) {
+			changed = true
+		}
+
+		for _, arg := range ty.TypeArgs {
+			if p.markTypeID(pc, arg) {
+				changed = true
+			}
+		}
+
+		return changed
+	}
+
 	switch ty.Kind {
 	case ir.TK_Struct, ir.TK_Enum:
 		for _, pkg := range pc.Pkgs {
