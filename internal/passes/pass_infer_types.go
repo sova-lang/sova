@@ -4345,8 +4345,37 @@ func (p *PassInferTypes) synthesizeNewExprType(pc *PassContext, x *ir.NewExpr) i
 		}
 
 		x.CtorSym = matchedSym
+	} else if ctorSym, resolved := zeroArgCtor(tt, ty, typeArgSub); ctorSym != 0 {
+		x.Args = resolved
+		x.CtorSym = ctorSym
 	}
 
 	x.SetType(sym.Typ)
 	return sym.Typ
+}
+
+func zeroArgCtor(tt *ir.TypeTable, ty *ir.Type, typeArgSub map[string]ir.TypID) (ir.SymID, []ir.FuncCallArg) {
+	matchedSym := ir.SymID(0)
+	var matchedArgs []ir.FuncCallArg
+	fewestParams := -1
+	for _, ci := range ty.Struct.Ctors {
+		ftDef, ok := tt.GetByID(ci.FuncTyp)
+		if !ok {
+			continue
+		}
+
+		params := substituteFuncParams(tt, ftDef.Func.Params, typeArgSub)
+		resolved, ok := resolveCallArgs(tt, params, nil, nil)
+		if !ok {
+			continue
+		}
+
+		if fewestParams == -1 || len(params) < fewestParams {
+			fewestParams = len(params)
+			matchedSym = ci.Sym
+			matchedArgs = resolved
+		}
+	}
+
+	return matchedSym, matchedArgs
 }
