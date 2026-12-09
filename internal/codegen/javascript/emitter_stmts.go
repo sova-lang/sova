@@ -294,7 +294,7 @@ func (e *CodeEmitter) emitFuncDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 
 	params := make([]string, len(s.Params))
 	for i, param := range s.Params {
-		paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
+		paramName := jsParamName(ctx, pkg, param)
 		params[i] = paramName
 	}
 
@@ -364,7 +364,7 @@ func (e *CodeEmitter) emitFrontendWireImpl(ctx *codegen.EmitContext, pkg *ir.Pac
 
 	params := make([]string, len(s.Params))
 	for i, param := range s.Params {
-		params[i] = symNameWithUnused(ctx, pkg, param.Name.Sym)
+		params[i] = jsParamName(ctx, pkg, param)
 	}
 
 	prevFunc := e.currentFunc
@@ -1125,7 +1125,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 				params += ", "
 			}
 
-			params += symNameWithUnused(ctx, pkg, param.Name.Sym)
+			params += jsParamName(ctx, pkg, param)
 		}
 
 		prefix := ""
@@ -1193,7 +1193,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		params := make([]string, len(ctor.Params))
 		argRefs := make([]*jsgen.Statement, len(ctor.Params))
 		for j, param := range ctor.Params {
-			params[j] = symNameWithUnused(ctx, pkg, param.Name.Sym)
+			params[j] = jsParamName(ctx, pkg, param)
 			argRefs[j] = jsgen.Id(params[j])
 		}
 
@@ -1307,7 +1307,7 @@ func (e *CodeEmitter) emitEnumDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 					params += ", "
 				}
 
-				params += symNameWithUnused(ctx, pkg, param.Name.Sym)
+				params += jsParamName(ctx, pkg, param)
 			}
 
 			sb.WriteString(fmt.Sprintf("  %s(%s) {\n", methodName, params))

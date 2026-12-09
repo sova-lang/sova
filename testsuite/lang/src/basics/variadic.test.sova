@@ -1,0 +1,63 @@
+package langsuite/basics on test
+
+func sumAll(...xs: int): int {
+    let total = 0
+    for x in xs {
+        total = total + x
+    }
+    return total
+}
+
+func joinWith(sep: string, ...parts: string): string {
+    let out = ""
+    for p, i in parts {
+        if i > 0 {
+            out = out + sep
+        }
+        out = out + p
+    }
+    return out
+}
+
+type Collector {
+    items: []int
+
+    new() {
+        this.items = []
+    }
+
+    func addAll(...xs: int) {
+        for x in xs {
+            this.items = this.items + [x]
+        }
+    }
+}
+
+test "variadic with no args" {
+    assert sumAll() == 0
+}
+
+test "variadic with several args" {
+    assert sumAll(1, 2, 3) == 6
+}
+
+test "variadic after fixed param" {
+    assert joinWith("-", "a", "b", "c") == "a-b-c"
+    assert joinWith("-") == ""
+}
+
+test "variadic param is a slice" {
+    assert len(joinWith(",", "x")) == 1
+}
+
+test "variadic function value" {
+    let f = sumAll
+    assert f(4, 5) == 9
+}
+
+test "variadic method" {
+    let c = new Collector()
+    c.addAll(1, 2)
+    c.addAll(3)
+    assert len(c.items) == 3
+}

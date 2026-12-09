@@ -458,7 +458,7 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 			methodName := symName(ctx, sig.Name.Sym)
 			params := make([]jen.Code, len(sig.Params))
 			for i, param := range sig.Params {
-				params[i] = typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+				params[i] = goParamType(ctx, pkg, ctx.Types, param)
 			}
 
 			method := jen.Id(methodName).Params(params...)
@@ -1392,30 +1392,37 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 	var args []jen.Code
 	if funcTypeDef != nil && funcTypeDef.Kind == ir.TK_Function {
 		paramCount := len(funcTypeDef.Func.Params)
-		args = make([]jen.Code, paramCount)
+		argCount := paramCount
+		variadic := paramCount > 0 && funcTypeDef.Func.Params[paramCount-1].IsVariadic
+		if variadic && len(x.Args) > argCount {
+			argCount = len(x.Args)
+		}
 
-		for i := 0; i < paramCount; i++ {
+		args = make([]jen.Code, argCount)
+
+		for i := 0; i < argCount; i++ {
+			param := funcTypeDef.Func.Params[min(i, paramCount-1)]
 			if i < len(x.Args) && x.Args[i].Expr != nil {
-				if wrapped := tryWrapErasedLambdaArg(ctx, pkg, f, e, funcTypeDef.Func.Params[i], x.Args[i].Expr); wrapped != nil {
+				if wrapped := tryWrapErasedLambdaArg(ctx, pkg, f, e, param, x.Args[i].Expr); wrapped != nil {
 					args[i] = wrapped
-				} else if wrapped := tryWrapErasedSliceArg(ctx, pkg, f, e, funcTypeDef.Func.Params[i], x.Args[i].Expr); wrapped != nil {
+				} else if wrapped := tryWrapErasedSliceArg(ctx, pkg, f, e, param, x.Args[i].Expr); wrapped != nil {
 					args[i] = wrapped
 				} else {
 					var emitted jen.Code = e.buildExpr(ctx, pkg, f, x.Args[i].Expr)
-					if funcTypeDef.Func.Params[i] != nil && funcTypeDef.Func.Params[i].Type != nil && typeContainsTypeParam(ctx.Types, funcTypeDef.Func.Params[i].Type.Typ) {
+					if param != nil && param.Type != nil && typeContainsTypeParam(ctx.Types, param.Type.Typ) {
 						emitted = wrapPrimitiveForAny(ctx, x.Args[i].Expr, emitted)
 					}
 
-					if funcTypeDef.Func.Params[i] != nil && funcTypeDef.Func.Params[i].Type != nil {
-						if unwrapped := wrapOptionWideningToAny(ctx, funcTypeDef.Func.Params[i].Type.Typ, x.Args[i].Expr.GetType(), emitted); unwrapped != nil {
+					if param != nil && param.Type != nil {
+						if unwrapped := wrapOptionWideningToAny(ctx, param.Type.Typ, x.Args[i].Expr.GetType(), emitted); unwrapped != nil {
 							emitted = unwrapped
 						}
 					}
 
 					args[i] = emitted
 				}
-			} else if funcTypeDef.Func.Params[i].Default != nil {
-				args[i] = e.buildExpr(ctx, pkg, f, funcTypeDef.Func.Params[i].Default)
+			} else if param.Default != nil {
+				args[i] = e.buildExpr(ctx, pkg, f, param.Default)
 			} else {
 				args[i] = jen.Null()
 			}
@@ -1544,7 +1551,7 @@ func (e *CodeEmitter) buildFuncLitExpr(ctx *codegen.EmitContext, pkg *ir.Package
 	params := make([]jen.Code, len(x.Params))
 	for i, param := range x.Params {
 		paramName := symName(ctx, param.Name.Sym)
-		paramType := typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+		paramType := goParamType(ctx, pkg, ctx.Types, param)
 		params[i] = jen.Id(paramName).Add(paramType)
 	}
 
@@ -2456,7 +2463,7 @@ func typeToGoWithContext(ctx *codegen.EmitContext, pkg *ir.PackageContext, tt *i
 		case ir.TK_Function:
 			params := make([]jen.Code, len(ty.Func.Params))
 			for i, param := range ty.Func.Params {
-				params[i] = typeToGoWithContext(ctx, pkg, tt, param.Type.Typ)
+				params[i] = goParamType(ctx, pkg, tt, param)
 			}
 
 			if ty.Func.ReturnType == 0 || ty.Func.ReturnType == tt.TypNone() {
@@ -5212,7 +5219,7 @@ func (e *CodeEmitter) emitFuncDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 
 		for _, param := range s.Params {
 			paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
-			paramType := typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+			paramType := goParamType(ctx, pkg, ctx.Types, param)
 			params = append(params, jen.Id(paramName).Add(paramType))
 		}
 
@@ -5292,7 +5299,7 @@ func (e *CodeEmitter) emitExternDeclStmt(ctx *codegen.EmitContext, pkg *ir.Packa
 			paramNames := make([]jen.Code, len(fn.Params))
 			for i, param := range fn.Params {
 				paramName := param.Name.Name
-				paramType := typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+				paramType := goParamType(ctx, pkg, ctx.Types, param)
 				params[i] = jen.Id(paramName).Add(paramType)
 				paramNames[i] = jen.Id(paramName)
 			}
@@ -5551,7 +5558,7 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 			params := make([]jen.Code, len(fn.Params))
 			for i, param := range fn.Params {
 				paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
-				params[i] = jen.Id(paramName).Add(typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ))
+				params[i] = jen.Id(paramName).Add(goParamType(ctx, pkg, ctx.Types, param))
 			}
 
 			receiver := jen.Id("this").Op("*").Id(typeName)
@@ -5651,7 +5658,7 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 			params := make([]jen.Code, len(ctorRef.Params))
 			for i, param := range ctorRef.Params {
 				paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
-				params[i] = jen.Id(paramName).Add(typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ))
+				params[i] = jen.Id(paramName).Add(goParamType(ctx, pkg, ctx.Types, param))
 			}
 
 			returnType := jen.Op("*").Id(typeName)
@@ -5790,7 +5797,7 @@ func (e *CodeEmitter) emitEnumDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 			params := make([]jen.Code, len(methodDef.Params))
 			for i, param := range methodDef.Params {
 				paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
-				paramType := typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+				paramType := goParamType(ctx, pkg, ctx.Types, param)
 				params[i] = jen.Id(paramName).Add(paramType)
 			}
 

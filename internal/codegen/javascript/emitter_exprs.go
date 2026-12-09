@@ -418,7 +418,7 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 func (e *CodeEmitter) buildFuncLitExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.FuncLitExpr) *jsgen.Statement {
 	params := make([]string, len(x.Params))
 	for i, param := range x.Params {
-		params[i] = symNameWithUnused(ctx, pkg, param.Name.Sym)
+		params[i] = jsParamName(ctx, pkg, param)
 	}
 
 	var body []jsgen.Code

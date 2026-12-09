@@ -139,7 +139,7 @@ func (p *PassInferTypes) preComputeInterfaceTypes(pc *PassContext, stmts []ir.St
 
 			for _, param := range sig.Params {
 				if param.Type != nil && param.Type.Typ != 0 && param.Name.Sym != 0 {
-					pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+					pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 				}
 			}
 
@@ -261,7 +261,7 @@ func (p *PassInferTypes) preComputeStructMethods(pc *PassContext, stmts []ir.Stm
 
 			for _, param := range fn.Params {
 				if param.Type != nil && param.Type.Typ != 0 && param.Name.Sym != 0 {
-					pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+					pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 				}
 			}
 
@@ -369,7 +369,7 @@ func (p *PassInferTypes) preComputeExternSignatures(pc *PassContext, stmts []ir.
 
 			for _, param := range fn.Params {
 				if param.Name.Sym != 0 && param.Type != nil && param.Type.Typ != 0 {
-					pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+					pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 				}
 			}
 
@@ -423,7 +423,7 @@ func (p *PassInferTypes) preComputeFuncSignatures(pc *PassContext, stmts []ir.St
 			}
 
 			if param.Type != nil && param.Type.Typ != 0 {
-				pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+				pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 			}
 		}
 
@@ -502,7 +502,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 				target := &st.Targets[0]
 				for _, param := range funcLit.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					} else if param.Default != nil {
 						ti := p.synthesizeTypeFromExpr(pc, param.Default)
 						pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -589,7 +589,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 		case *ir.FuncDeclStmt:
 			for _, param := range st.Params {
 				if param.Type != nil && param.Type.Typ != 0 {
-					pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+					pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 				} else if param.Default != nil {
 					ti := p.synthesizeTypeFromExpr(pc, param.Default)
 					pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -754,7 +754,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 			for _, sig := range st.Methods {
 				for _, param := range sig.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					}
 				}
 
@@ -850,7 +850,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 
 				for _, param := range fn.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					} else if param.Default != nil {
 						ti := p.synthesizeTypeFromExpr(pc, param.Default)
 						pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -883,7 +883,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 
 				for _, param := range ctor.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					} else if param.Default != nil {
 						ti := p.synthesizeTypeFromExpr(pc, param.Default)
 						pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -1233,7 +1233,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 
 				for _, param := range method.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					} else if param.Default != nil {
 						ti := p.synthesizeTypeFromExpr(pc, param.Default)
 						pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -2051,7 +2051,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 
 		for _, param := range x.Params {
 			if param.Type != nil && param.Type.Typ != 0 {
-				pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+				pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 			} else if param.Default != nil {
 				ti := p.synthesizeTypeFromExpr(pc, param.Default)
 				pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -4371,4 +4371,12 @@ func (p *PassInferTypes) synthesizeNewExprType(pc *PassContext, x *ir.NewExpr) i
 
 	x.SetType(sym.Typ)
 	return sym.Typ
+}
+
+func paramSymbolType(tt *ir.TypeTable, param *ir.FuncParam) ir.TypID {
+	if param.IsVariadic && param.Type.Typ != 0 {
+		return tt.SliceOf(param.Type.Typ)
+	}
+
+	return param.Type.Typ
 }
