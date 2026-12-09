@@ -108,3 +108,41 @@ func main() {
 
 	requireContains(t, out.jsSource, "output.js", "const WireState = Object.freeze(", "== WireState.Ok", "!= WireState.Forbidden")
 }
+
+func TestWiredVarsReadAsValues(t *testing.T) {
+	out := compileWireSources(t, map[string]string{
+		"backend.sova": `package app/backend on backend
+
+wire(authn: false) const version: string = "1.0"
+wire(authn: false) let counter: int = 0
+@reactive wire(authn: false) let ticks: int = 0
+
+wire(authn: false) func bump(): int {
+    counter = counter + 1
+    return counter
+}
+
+func main() {
+    let v = version
+    println(v)
+}
+`,
+		"frontend.sova": `package app/frontend on frontend
+
+import "app/backend"
+import "app/backend" using { ticks }
+
+func show(): string {
+    return backend.version + (backend.counter as string) + (backend.ticks as string) + (ticks as string)
+}
+
+func main() {
+    println(show())
+}
+`,
+	})
+
+	requireContains(t, out.goSource, "output.go", `string = "1.0"`)
+	requireContains(t, out.jsSource, "output.js", "__cache !== null", "(await ", ".value)")
+	requireNotContains(t, out.jsSource, "output.js", "return [__sovaReify(null, {kind:\"primitive\",prim:\"string\"})")
+}

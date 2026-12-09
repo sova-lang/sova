@@ -4376,14 +4376,12 @@ func (e *CodeEmitter) emitWiredVarGetter(ctx *codegen.EmitContext, pkg *ir.Packa
 	}
 
 	innerType := typeToGoWithContext(ctx, pkg, ctx.Types, innerTyp)
-	if reactiveWireVarOriginalName(ctx, target.Name.Sym) != "" {
-		block.Add(jen.Var().Id(name).Add(innerType).Op("=").Add(e.buildExpr(ctx, pkg, f, vd.Init)))
+	if ir.IsNilExpr(vd.Init) {
+		block.Add(jen.Var().Id(name).Add(innerType))
 		return
 	}
 
-	block.Add(jen.Func().Id(name).Params().Add(innerType).BlockFunc(func(g *jen.Group) {
-		g.Return(e.buildExpr(ctx, pkg, f, vd.Init))
-	}))
+	block.Add(jen.Var().Id(name).Add(innerType).Op("=").Add(e.buildExpr(ctx, pkg, f, vd.Init)))
 }
 
 func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, vd *ir.VarDeclStmt) {
@@ -4433,14 +4431,7 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			)
 		}
 
-		var valueExpr *jen.Statement
-		if reactiveWireVarOriginalName(ctx, target.Name.Sym) != "" {
-			valueExpr = jen.Id(getterName)
-		} else {
-			valueExpr = jen.Id(getterName).Call()
-		}
-
-		g.Id("__val").Op(":=").Add(valueExpr)
+		g.Id("__val").Op(":=").Id(getterName)
 		g.Id("__sovaSaveSession").Call(jen.Id("w"), jen.Id("__session"))
 		g.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json"))
 		g.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{

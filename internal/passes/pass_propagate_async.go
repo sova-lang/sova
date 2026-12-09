@@ -5,7 +5,10 @@ import (
 	"sova/internal/ir"
 )
 
-type PassPropagateAsync struct{}
+type PassPropagateAsync struct {
+	asyncVars   map[ir.SymID]bool
+	currentSide ir.SideKind
+}
 
 func (p *PassPropagateAsync) Name() string       { return "propagate_async" }
 
@@ -16,15 +19,26 @@ func (p *PassPropagateAsync) Requires() []string { return []string{"infer_types"
 func (p *PassPropagateAsync) NoErrors() bool     { return false }
 
 func (p *PassPropagateAsync) Run(pc *PassContext) error {
+	p.asyncVars, _ = pc.Cache[PlainWireVarsCacheKey].(map[ir.SymID]bool)
+	p.currentSide = ir.SideUnknown
+	defer func() { p.currentSide = ir.SideUnknown }()
+
 	for {
 		changed := false
-		VisitStatements(pc.Pkgs, StmtVisitOpts{IncludeSynth: true}, func(pkg *ir.PackageContext, _ *ir.PreparsedFile, st ir.Stmt) {
+		VisitStatements(pc.Pkgs, StmtVisitOpts{IncludeSynth: true}, func(pkg *ir.PackageContext, f *ir.PreparsedFile, st ir.Stmt) {
+			p.enterFile(f)
 			switch x := st.(type) {
 			case *ir.FuncDeclStmt:
 				if x.IsAsync {
 					return
 				}
 
+				fileSide := p.currentSide
+				if x.Side != nil {
+					p.currentSide = x.Side.Kind
+				}
+
+				defer func() { p.currentSide = fileSide }()
 				if p.bodyHasAsyncCall(pc, pkg, x.Body) {
 					x.IsAsync = true
 					p.upgradeSymTypeToAsync(pc, pkg, x.Name.Sym)
@@ -46,7 +60,8 @@ func (p *PassPropagateAsync) Run(pc *PassContext) error {
 			}
 		})
 
-		VisitStatements(pc.Pkgs, StmtVisitOpts{IncludeSynth: true}, func(pkg *ir.PackageContext, _ *ir.PreparsedFile, st ir.Stmt) {
+		VisitStatements(pc.Pkgs, StmtVisitOpts{IncludeSynth: true}, func(pkg *ir.PackageContext, f *ir.PreparsedFile, st ir.Stmt) {
+			p.enterFile(f)
 			if p.markFuncLitsInStmt(pc, pkg, st) {
 				changed = true
 			}
@@ -57,7 +72,8 @@ func (p *PassPropagateAsync) Run(pc *PassContext) error {
 		}
 	}
 
-	VisitStatements(pc.Pkgs, StmtVisitOpts{IncludeSynth: true}, func(pkg *ir.PackageContext, _ *ir.PreparsedFile, st ir.Stmt) {
+	VisitStatements(pc.Pkgs, StmtVisitOpts{IncludeSynth: true}, func(pkg *ir.PackageContext, f *ir.PreparsedFile, st ir.Stmt) {
+		p.enterFile(f)
 		switch s := st.(type) {
 		case *ir.FuncDeclStmt:
 			p.markCallsInStmt(pc, pkg, s.Body)
@@ -853,12 +869,44 @@ func (p *PassPropagateAsync) stmtCallsAsync(pc *PassContext, pkg *ir.PackageCont
 	return false
 }
 
+func (p *PassPropagateAsync) enterFile(f *ir.PreparsedFile) {
+	p.currentSide = ir.SideUnknown
+	if f != nil && f.Hir != nil {
+		p.currentSide = f.Hir.Side.Kind
+	}
+}
+
+func (p *PassPropagateAsync) readsAsyncWireVar(e ir.Expr) bool {
+	if len(p.asyncVars) == 0 || p.currentSide == ir.SideBackend {
+		return false
+	}
+
+	switch x := e.(type) {
+	case *ir.VarRef:
+		return p.asyncVars[x.Ref.Sym]
+	case *ir.FieldAccessExpr:
+		return x.ResolvedSym != 0 && p.asyncVars[x.ResolvedSym]
+	}
+
+	return false
+}
+
 func (p *PassPropagateAsync) exprCallsAsync(pc *PassContext, pkg *ir.PackageContext, e ir.Expr) bool {
 	if ir.IsNilExpr(e) {
 		return false
 	}
 
+	if p.readsAsyncWireVar(e) {
+		return true
+	}
+
 	switch x := e.(type) {
+	case *ir.AsExpr:
+		return p.exprCallsAsync(pc, pkg, x.Expr)
+	case *ir.InstanceofExpr:
+		return p.exprCallsAsync(pc, pkg, x.Expr)
+	case *ir.OptionUnwrapExpr:
+		return p.exprCallsAsync(pc, pkg, x.Expr)
 	case *ir.FuncCallExpr:
 		if p.calleeIsAsync(pc, pkg, x) {
 			return true

@@ -29,6 +29,8 @@ const SessionsSessionTypeCacheKey = "sessions_session_typ"
 
 const ReactiveWireVarsCacheKey = "reactive_wire_vars"
 
+const PlainWireVarsCacheKey = "plain_wire_vars"
+
 const WireStateEnumCacheKey = "wire_state_enum_typ"
 
 const WireStateSymsCacheKey = "wire_state_syms"
@@ -102,6 +104,7 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	needsManager := false
 	var frontendWires []*ir.FuncDeclStmt
 	var reactiveWireVars []*ir.VarDeclStmt
+	plainWireVars := map[ir.SymID]bool{}
 	sessionsFreeFuncNames := map[string]bool{
 		"all": true, "byId": true, "firstByUser": true, "allByUser": true,
 		"current": true, "broadcast": true,
@@ -199,15 +202,9 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 					}
 
 					if len(vd.Targets) > 0 && vd.Targets[0].Name != nil && vd.Targets[0].TypeAnn != nil && vd.Targets[0].TypeAnn.Typ != 0 {
-						if isReactive {
-							pkg.Syms.SetType(vd.Targets[0].Name.Sym, vd.Targets[0].TypeAnn.Typ)
-						} else {
-							tupleTyp := pc.Types.TupleOf(
-								ir.TupleField{Name: "value", Type: vd.Targets[0].TypeAnn.Typ},
-								ir.TupleField{Name: "state", Type: wireStateTyp},
-							)
-							funcTyp := pc.Types.AsyncFuncOf(nil, tupleTyp)
-							pkg.Syms.SetType(vd.Targets[0].Name.Sym, funcTyp)
+						pkg.Syms.SetType(vd.Targets[0].Name.Sym, vd.Targets[0].TypeAnn.Typ)
+						if !isReactive {
+							plainWireVars[vd.Targets[0].Name.Sym] = true
 						}
 					} else if len(vd.Targets) > 0 && vd.Targets[0].Name != nil {
 						pc.Diag.Report(diag.ErrWireVarNeedsType, vd.Targets[0].Name.Span, vd.Targets[0].Name.Name)
@@ -261,6 +258,7 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	pc.Cache[NeedsSessionManagerCacheKey] = needsManager
 	pc.Cache[FrontendWireFuncsCacheKey] = frontendWires
 	pc.Cache[ReactiveWireVarsCacheKey] = reactiveWireVars
+	pc.Cache[PlainWireVarsCacheKey] = plainWireVars
 	p.attachFrontendWireMethods(pc, frontendWires)
 	p.checkOffSessionCalls(pc, frontendWires)
 	return nil

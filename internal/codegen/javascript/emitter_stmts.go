@@ -1859,14 +1859,28 @@ func (e *CodeEmitter) emitWiredVarStub(ctx *codegen.EmitContext, pkg *ir.Package
 		sb.WriteString(fmt.Sprintf("// Wired var %s %s -> %s\n", method, rawPath, orig))
 	}
 
+	cacheName := funcName + "__cache"
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("let %s = null;\n", cacheName))
+	}
+
 	sb.WriteString(fmt.Sprintf("async function %s() {\n", funcName))
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("  if (%s !== null) return %s.value;\n", cacheName, cacheName))
+	}
+
 	sb.WriteString("  const __base = (typeof process !== 'undefined' && process.env && process.env.WIRE_BACKEND) || window.WIRE_BACKEND || window.location.origin || '';\n")
 	sb.WriteString(fmt.Sprintf("  const __url = __base + `%s`;\n", rawPath))
 	sb.WriteString(fmt.Sprintf("  const __opts = { method: %q, credentials: 'include', headers: {} };\n", method))
 	sb.WriteString(fmt.Sprintf("  const __res = await __sovaWireCall({ fnName: %q, method: %q, url: __url, opts: __opts });\n", orig, method))
-	sb.WriteString(fmt.Sprintf("  if (!__res.ok) { return [__sovaReify(null, %s), __res.status === 401 ? 1 : __res.status === 403 ? 2 : __res.status === 404 ? 3 : 4]; }\n", varDesc))
+	sb.WriteString(fmt.Sprintf("  if (!__res.ok) { return __sovaReify(null, %s); }\n", varDesc))
 	sb.WriteString("  const __data = await __res.json();\n")
-	sb.WriteString(fmt.Sprintf("  return [__sovaReify(__data.value, %s), __data.state];\n", varDesc))
+	sb.WriteString(fmt.Sprintf("  const __value = __sovaReify(__data.value, %s);\n", varDesc))
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("  %s = { value: __value };\n", cacheName))
+	}
+
+	sb.WriteString("  return __value;\n")
 	sb.WriteString("}")
 	e.jf.Add(jsgen.Raw(sb.String()))
 }

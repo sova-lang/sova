@@ -196,6 +196,10 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 		var curType ir.TypID
 		if x.ResolvedSym != 0 {
 			base = jsgen.Id(symName(ctx, x.ResolvedSym))
+			if read := wireVarReadJS(ctx, x.ResolvedSym); read != nil {
+				base = read
+			}
+
 			if len(x.Fields) <= 1 {
 				return base
 			}
@@ -359,8 +363,8 @@ func (e *CodeEmitter) buildVarRef(ctx *codegen.EmitContext, pkg *ir.PackageConte
 		return ref
 	}
 
-	if reactiveWireVarOriginalNameJS(ctx, x.Ref.Sym) != "" {
-		return jsgen.Id(symName(ctx, x.Ref.Sym)).Dot("value")
+	if read := wireVarReadJS(ctx, x.Ref.Sym); read != nil {
+		return read
 	}
 
 	return jsgen.Id(symNameWithUnused(ctx, pkg, x.Ref.Sym))
