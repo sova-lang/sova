@@ -277,10 +277,8 @@ func jsCollectAssertVars(pkg *ir.PackageContext, expr ir.Expr) []jsCapturedVar {
 			}
 
 			if pkg != nil && x.Ref.Sym != 0 {
-				if sym, ok := pkg.Syms.GetByID(x.Ref.Sym); ok {
-					if sym.Kind != ir.SK_Variable {
-						return
-					}
+				if sym, ok := pkg.Syms.GetByID(x.Ref.Sym); !ok || sym.Kind != ir.SK_Variable {
+					return
 				}
 			}
 

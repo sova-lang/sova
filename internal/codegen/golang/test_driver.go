@@ -485,10 +485,8 @@ func collectAssertVars(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.F
 			}
 
 			if pkg != nil && x.Ref.Sym != 0 {
-				if sym, ok := pkg.Syms.GetByID(x.Ref.Sym); ok {
-					if sym.Kind != ir.SK_Variable {
-						return
-					}
+				if sym, ok := pkg.Syms.GetByID(x.Ref.Sym); !ok || sym.Kind != ir.SK_Variable {
+					return
 				}
 			}
 

@@ -100,6 +100,8 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 		hasHTTPImport := findTypeSymbolAcrossPkgs(ctx, nil, "std/http", "Request") != 0
 		if hasWire || testMode || hasHTTPImport {
 			e.emitWireStateDecl(ctx, block)
+		} else {
+			emitWireStateEnum(block)
 		}
 
 		if testMode {
@@ -3089,7 +3091,7 @@ func opOverloadName(op ir.Op) (string, bool) {
 	return "", false
 }
 
-func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Group) {
+func emitWireStateEnum(block *jen.Group) {
 	block.Add(jen.Type().Id("WireState").Int64())
 	block.Add(jen.Const().DefsFunc(func(g *jen.Group) {
 		g.Id("WireStateOk").Id("WireState").Op("=").Lit(0)
@@ -3098,6 +3100,10 @@ func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Gro
 		g.Id("WireStateNotFound").Id("WireState").Op("=").Lit(3)
 		g.Id("WireStateError").Id("WireState").Op("=").Lit(4)
 	}))
+}
+
+func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Group) {
+	emitWireStateEnum(block)
 
 	block.Add(jen.Func().Id("__sovaRespondBadRequest").Params(
 		jen.Id("w").Qual("net/http", "ResponseWriter"),
