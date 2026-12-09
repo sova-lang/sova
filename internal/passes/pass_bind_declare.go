@@ -76,17 +76,31 @@ func (p *PassBindDeclare) validateExterns(pc *PassContext, f *ir.PreparsedFile) 
 		}
 
 		for _, fn := range ext.Funcs {
-			if fn.Mapping != nil && fn.Mapping.Simple != nil {
+			if !sharedMappingCoversBothSides(fn.Mapping) {
 				pc.Diag.Report(diag.ErrSharedExternRequiresBothSides, fn.Name.Span, fn.Name.Name)
 			}
 		}
 
 		for _, v := range ext.Vars {
-			if v.Mapping != nil && v.Mapping.Simple != nil {
+			if !sharedMappingCoversBothSides(v.Mapping) {
 				pc.Diag.Report(diag.ErrSharedExternRequiresBothSides, v.Name.Span, v.Name.Name)
 			}
 		}
 	}
+}
+
+func sharedMappingCoversBothSides(mapping *ir.ExternMapping) bool {
+	if mapping == nil {
+		return true
+	}
+
+	if mapping.Simple != nil {
+		return false
+	}
+
+	_, hasFrontend := mapping.Shared[ir.SideFrontend]
+	_, hasBackend := mapping.Shared[ir.SideBackend]
+	return hasFrontend && hasBackend
 }
 
 func (p *PassBindDeclare) bindAnnotations(pkg *ir.PackageContext, annos []ir.Annotation, scope ir.ScopeID) error {
