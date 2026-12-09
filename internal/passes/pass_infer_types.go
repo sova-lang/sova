@@ -2009,6 +2009,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 		x.SetType(s.Typ)
 		return s.Typ
 	case *ir.RangeExpr:
+		p.splitRangeStep(pc, x)
 		tStart := p.synthesizeTypeFromExpr(pc, x.Start)
 		tEnd := p.synthesizeTypeFromExpr(pc, x.End)
 		if tStart != tt.PrimInt() && tStart != tt.PrimFloat() {
@@ -3992,6 +3993,25 @@ func (p *PassInferTypes) synthesizeFieldAccessExprType(pc *PassContext, x *ir.Fi
 
 	x.SetType(cur)
 	return cur
+}
+
+func (p *PassInferTypes) splitRangeStep(pc *PassContext, x *ir.RangeExpr) {
+	if x.Inc != nil {
+		return
+	}
+
+	call, ok := x.End.(*ir.FuncCallExpr)
+	if !ok || len(call.Args) != 1 || call.Args[0].Name != "" || len(call.TypeArgs) > 0 {
+		return
+	}
+
+	calleeTyp := p.synthesizeTypeFromExpr(pc, call.Callee)
+	if calleeTyp != pc.Types.PrimInt() && calleeTyp != pc.Types.PrimFloat() {
+		return
+	}
+
+	x.End = call.Callee
+	x.Inc = call.Args[0].Expr
 }
 
 func (p *PassInferTypes) synthesizeFuncCallExprType(pc *PassContext, x *ir.FuncCallExpr) ir.TypID {
