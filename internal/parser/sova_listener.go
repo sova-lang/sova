@@ -230,6 +230,9 @@ type SovaListener interface {
 	// EnterComposableSwitchChild is called when entering the ComposableSwitchChild production.
 	EnterComposableSwitchChild(c *ComposableSwitchChildContext)
 
+	// EnterComposableChildStmt is called when entering the composableChildStmt production.
+	EnterComposableChildStmt(c *ComposableChildStmtContext)
+
 	// EnterMethodName is called when entering the methodName production.
 	EnterMethodName(c *MethodNameContext)
 
@@ -781,6 +784,9 @@ type SovaListener interface {
 
 	// ExitComposableSwitchChild is called when exiting the ComposableSwitchChild production.
 	ExitComposableSwitchChild(c *ComposableSwitchChildContext)
+
+	// ExitComposableChildStmt is called when exiting the composableChildStmt production.
+	ExitComposableChildStmt(c *ComposableChildStmtContext)
 
 	// ExitMethodName is called when exiting the methodName production.
 	ExitMethodName(c *MethodNameContext)

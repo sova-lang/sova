@@ -139,7 +139,7 @@ func (p *PassInferTypes) preComputeInterfaceTypes(pc *PassContext, stmts []ir.St
 
 			for _, param := range sig.Params {
 				if param.Type != nil && param.Type.Typ != 0 && param.Name.Sym != 0 {
-					pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+					pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 				}
 			}
 
@@ -261,7 +261,7 @@ func (p *PassInferTypes) preComputeStructMethods(pc *PassContext, stmts []ir.Stm
 
 			for _, param := range fn.Params {
 				if param.Type != nil && param.Type.Typ != 0 && param.Name.Sym != 0 {
-					pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+					pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 				}
 			}
 
@@ -369,7 +369,7 @@ func (p *PassInferTypes) preComputeExternSignatures(pc *PassContext, stmts []ir.
 
 			for _, param := range fn.Params {
 				if param.Name.Sym != 0 && param.Type != nil && param.Type.Typ != 0 {
-					pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+					pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 				}
 			}
 
@@ -423,7 +423,7 @@ func (p *PassInferTypes) preComputeFuncSignatures(pc *PassContext, stmts []ir.St
 			}
 
 			if param.Type != nil && param.Type.Typ != 0 {
-				pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+				pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 			}
 		}
 
@@ -502,7 +502,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 				target := &st.Targets[0]
 				for _, param := range funcLit.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					} else if param.Default != nil {
 						ti := p.synthesizeTypeFromExpr(pc, param.Default)
 						pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -589,7 +589,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 		case *ir.FuncDeclStmt:
 			for _, param := range st.Params {
 				if param.Type != nil && param.Type.Typ != 0 {
-					pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+					pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 				} else if param.Default != nil {
 					ti := p.synthesizeTypeFromExpr(pc, param.Default)
 					pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -754,7 +754,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 			for _, sig := range st.Methods {
 				for _, param := range sig.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					}
 				}
 
@@ -850,7 +850,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 
 				for _, param := range fn.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					} else if param.Default != nil {
 						ti := p.synthesizeTypeFromExpr(pc, param.Default)
 						pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -883,7 +883,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 
 				for _, param := range ctor.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					} else if param.Default != nil {
 						ti := p.synthesizeTypeFromExpr(pc, param.Default)
 						pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -1233,7 +1233,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 
 				for _, param := range method.Params {
 					if param.Type != nil && param.Type.Typ != 0 {
-						pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+						pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 					} else if param.Default != nil {
 						ti := p.synthesizeTypeFromExpr(pc, param.Default)
 						pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -1369,6 +1369,16 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 			}
 
 		case *ir.MultiAssignmentStmt:
+			for _, target := range st.Targets {
+				if target.Name == nil {
+					continue
+				}
+
+				if sym, ok := pc.Pkg.Syms.GetByID(target.Name.Sym); ok && sym.IsConst() {
+					pc.Diag.Report(diag.ErrConstReassignment, target.Name.Span, target.Name.Name)
+				}
+			}
+
 			if len(st.Targets) == 1 && st.Targets[0].Name != nil && st.Targets[0].Name.Sym != 0 {
 				if tgtSym, ok := pc.Pkg.Syms.GetByID(st.Targets[0].Name.Sym); ok {
 					preTypeEmptyLiteralFromContext(pc.Types, st.Value, tgtSym.Typ)
@@ -1516,6 +1526,8 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 					firstExpected = iterTy.KeyType
 					secondExpected = iterTy.ValueType
 					thirdExpected = pc.Types.PrimInt()
+				case ir.TK_Chan:
+					firstExpected = iterTy.ElemType
 				case ir.TK_Struct:
 					if nextSym, elem := findIterableNext(pc, iterTy); nextSym != 0 {
 						firstExpected = elem
@@ -1742,6 +1754,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 		}
 
 	case *ir.PrefixUnaryExpr:
+		p.checkConstMutation(pc, x.Expr)
 		t := p.synthesizeTypeFromExpr(pc, x.Expr)
 		if t != tt.PrimInt() && t != tt.PrimFloat() {
 			pc.Diag.Report(diag.ErrTypeMismatch, x.Span(), "int or float", typeName(pc, t))
@@ -1752,6 +1765,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 		return t
 
 	case *ir.PostfixUnaryExpr:
+		p.checkConstMutation(pc, x.Expr)
 		t := p.synthesizeTypeFromExpr(pc, x.Expr)
 		if t != tt.PrimInt() && t != tt.PrimFloat() {
 			pc.Diag.Report(diag.ErrTypeMismatch, x.Span(), "int or float", typeName(pc, t))
@@ -1888,6 +1902,10 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 			return tt.TypError()
 		}
 
+		if leftSym.IsConst() {
+			pc.Diag.Report(diag.ErrConstReassignment, x.Left.Span, x.Left.Name)
+		}
+
 		preTypeEmptyLiteralFromContext(tt, x.Right, leftSym.Typ)
 		tRight := p.synthesizeTypeFromExpr(pc, x.Right)
 		if ok, _ := isTypeAssignable(tt, leftSym.Typ, tRight); ok {
@@ -2007,6 +2025,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 		x.SetType(s.Typ)
 		return s.Typ
 	case *ir.RangeExpr:
+		p.splitRangeStep(pc, x)
 		tStart := p.synthesizeTypeFromExpr(pc, x.Start)
 		tEnd := p.synthesizeTypeFromExpr(pc, x.End)
 		if tStart != tt.PrimInt() && tStart != tt.PrimFloat() {
@@ -2048,7 +2067,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 
 		for _, param := range x.Params {
 			if param.Type != nil && param.Type.Typ != 0 {
-				pc.Pkg.Syms.SetType(param.Name.Sym, param.Type.Typ)
+				pc.Pkg.Syms.SetType(param.Name.Sym, paramSymbolType(pc.Types, param))
 			} else if param.Default != nil {
 				ti := p.synthesizeTypeFromExpr(pc, param.Default)
 				pc.Pkg.Syms.SetType(param.Name.Sym, ti)
@@ -2218,6 +2237,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 
 func (p *PassInferTypes) synthesizeComposableCallType(pc *PassContext, x *ir.ComposableCallExpr) ir.TypID {
 	tt := pc.Types
+	x.Callee = qualifyComposableCallee(pc, x.Callee)
 	calleeSym := composableCalleeSym(x.Callee)
 	if calleeSym == 0 {
 		pc.Diag.Report(diag.ErrTypeMismatch, x.Span(), "composable type", "expression")
@@ -2297,6 +2317,47 @@ func (p *PassInferTypes) synthesizeComposableCallType(pc *PassContext, x *ir.Com
 	x.TargetTyp = sym.Typ
 	x.SetType(sym.Typ)
 	return sym.Typ
+}
+
+func qualifyComposableCallee(pc *PassContext, callee ir.Expr) ir.Expr {
+	access, ok := callee.(*ir.FieldAccessExpr)
+	if !ok || len(access.Fields) != 1 {
+		return callee
+	}
+
+	base, ok := access.Expr.(*ir.VarRef)
+	if !ok || base.Ref.Sym == 0 || base.Ref.Qualifier != "" {
+		return callee
+	}
+
+	pkgSym, ok := pc.Pkg.Syms.GetByID(base.Ref.Sym)
+	if !ok || pkgSym.Kind != ir.SK_Package {
+		return callee
+	}
+
+	target := findPackageByPath(pc, pkgSym.PackagePath)
+	if target == nil {
+		return callee
+	}
+
+	field := access.Fields[0]
+	memberSym, ok := lookupPackageMember(pc, target, field.Name)
+	if !ok {
+		return callee
+	}
+
+	member, ok := target.Syms.GetByID(memberSym)
+	if !ok {
+		return callee
+	}
+
+	ty, ok := pc.Types.GetByID(member.Typ)
+	if !ok || ty.Kind != ir.TK_Struct || !ty.Struct.IsComposable {
+		return callee
+	}
+
+	base.Ref = ir.NameRef{Name: field.Name, Qualifier: base.Ref.Name, Sym: memberSym, Span: field.Span}
+	return base
 }
 
 func composableCalleeSym(callee ir.Expr) ir.SymID {
@@ -3058,6 +3119,25 @@ func (p *PassInferTypes) detectNoneNarrowing(pc *PassContext, cond ir.Expr) (the
 	return nil, []noneNarrowing{narrow}
 }
 
+func (p *PassInferTypes) detectGuardNarrowing(pc *PassContext, cond ir.Expr) (noneNarrowing, bool) {
+	ref, ok := cond.(*ir.VarRef)
+	if !ok || ref.Ref.Sym == 0 {
+		return noneNarrowing{}, false
+	}
+
+	sym, ok := pc.Pkg.Syms.GetByID(ref.Ref.Sym)
+	if !ok {
+		return noneNarrowing{}, false
+	}
+
+	ty, ok := pc.Types.GetByID(sym.Typ)
+	if !ok || ty.Kind != ir.TK_Option {
+		return noneNarrowing{}, false
+	}
+
+	return noneNarrowing{pkg: pc.Pkg, sym: ref.Ref.Sym, newTyp: ty.ElemType, prevTyp: sym.Typ}, true
+}
+
 func (p *PassInferTypes) withNarrowedTypes(pc *PassContext, narrowings []noneNarrowing, fn func()) {
 	if len(narrowings) == 0 {
 		fn()
@@ -3094,8 +3174,17 @@ func (p *PassInferTypes) collectReturnTypes(pc *PassContext, stmts []ir.Stmt) []
 		Span diag.TextSpan
 	}
 
-	for _, st := range stmts {
+	for i, st := range stmts {
 		switch s := st.(type) {
+		case *ir.GuardStmt:
+			if narrowing, ok := p.detectGuardNarrowing(pc, s.Cond); ok {
+				p.withNarrowedTypes(pc, []noneNarrowing{narrowing}, func() {
+					types = append(types, p.collectReturnTypes(pc, stmts[i+1:])...)
+				})
+
+				return types
+			}
+
 		case *ir.ReturnStmt:
 			if len(s.Results) == 0 {
 				types = append(types, struct {
@@ -3125,13 +3214,21 @@ func (p *PassInferTypes) collectReturnTypes(pc *PassContext, stmts []ir.Stmt) []
 		case *ir.BlockStmt:
 			types = append(types, p.collectReturnTypes(pc, s.Stmts)...)
 		case *ir.IfStmt:
-			types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(s.Then))...)
+			thenNarrow, elseNarrow := p.detectNoneNarrowing(pc, s.Cond)
+			p.withNarrowedTypes(pc, thenNarrow, func() {
+				types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(s.Then))...)
+			})
 			for _, elif := range s.ElseIfs {
-				types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(elif.Then))...)
+				elifNarrow, _ := p.detectNoneNarrowing(pc, elif.Cond)
+				p.withNarrowedTypes(pc, elifNarrow, func() {
+					types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(elif.Then))...)
+				})
 			}
 
 			if s.Else != nil {
-				types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(s.Else))...)
+				p.withNarrowedTypes(pc, elseNarrow, func() {
+					types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(s.Else))...)
+				})
 			}
 
 		case *ir.SwitchStmt:
@@ -3812,7 +3909,7 @@ func (p *PassInferTypes) synthesizeFieldAccessExprType(pc *PassContext, x *ir.Fi
 				return tt.TypError()
 			}
 
-			memberSym, found := targetPkg.Scopes.LookupOnlyCurrent(targetPkg.Root, x.Fields[0].Name)
+			memberSym, found := lookupPackageMember(pc, targetPkg, x.Fields[0].Name)
 			if !found {
 				pc.Diag.Report(diag.ErrUndeclaredSymbol, x.Fields[0].Span, recvSym.PackagePath+"."+x.Fields[0].Name)
 				x.SetType(tt.TypError())
@@ -3884,6 +3981,16 @@ func (p *PassInferTypes) synthesizeFieldAccessExprType(pc *PassContext, x *ir.Fi
 			}
 
 			cur = ty.ValueType
+
+		case ir.TK_Tuple:
+			index := ir.TupleFieldIndex(ty, fld.Name)
+			if index < 0 {
+				pc.Diag.Report(diag.ErrTypeNotIndexable, fld.Span, fmt.Sprintf("tuple %s has no field '%s'", typeName(pc, cur), fld.Name))
+				x.SetType(tt.TypError())
+				return tt.TypError()
+			}
+
+			cur = ty.Fields[index].Type
 
 		case ir.TK_Struct:
 			found := false
@@ -3992,6 +4099,36 @@ func (p *PassInferTypes) synthesizeFieldAccessExprType(pc *PassContext, x *ir.Fi
 	return cur
 }
 
+func (p *PassInferTypes) checkConstMutation(pc *PassContext, target ir.Expr) {
+	ref, ok := target.(*ir.VarRef)
+	if !ok {
+		return
+	}
+
+	if sym, ok := pc.Pkg.Syms.GetByID(ref.Ref.Sym); ok && sym.IsConst() {
+		pc.Diag.Report(diag.ErrConstReassignment, ref.Span(), ref.Ref.Name)
+	}
+}
+
+func (p *PassInferTypes) splitRangeStep(pc *PassContext, x *ir.RangeExpr) {
+	if x.Inc != nil {
+		return
+	}
+
+	call, ok := x.End.(*ir.FuncCallExpr)
+	if !ok || len(call.Args) != 1 || call.Args[0].Name != "" || len(call.TypeArgs) > 0 {
+		return
+	}
+
+	calleeTyp := p.synthesizeTypeFromExpr(pc, call.Callee)
+	if calleeTyp != pc.Types.PrimInt() && calleeTyp != pc.Types.PrimFloat() {
+		return
+	}
+
+	x.End = call.Callee
+	x.Inc = call.Args[0].Expr
+}
+
 func (p *PassInferTypes) synthesizeFuncCallExprType(pc *PassContext, x *ir.FuncCallExpr) ir.TypID {
 	tt := pc.Types
 
@@ -4038,6 +4175,7 @@ func (p *PassInferTypes) synthesizeFuncCallExprType(pc *PassContext, x *ir.FuncC
 		}
 	}
 
+	x.Callee = qualifyComposableCallee(pc, x.Callee)
 	p.rewriteComposableCalleeToCtor(pc, x, prelimArgTypes)
 
 	funcTy := p.synthesizeTypeFromExpr(pc, x.Callee)
@@ -4378,4 +4516,12 @@ func zeroArgCtor(tt *ir.TypeTable, ty *ir.Type, typeArgSub map[string]ir.TypID) 
 	}
 
 	return matchedSym, matchedArgs
+}
+
+func paramSymbolType(tt *ir.TypeTable, param *ir.FuncParam) ir.TypID {
+	if param.IsVariadic && param.Type.Typ != 0 {
+		return tt.SliceOf(param.Type.Typ)
+	}
+
+	return param.Type.Typ
 }

@@ -845,6 +845,10 @@ func (p *PassPropagateAsync) stmtCallsAsync(pc *PassContext, pkg *ir.PackageCont
 			return true
 		}
 
+		if s.CondIn != nil && pc.Types.IsTypeOfKind(s.CondIn.IterExpr.GetType(), ir.TK_Chan) {
+			return true
+		}
+
 		return p.bodyCallsAsync(pc, pkg, s.Body)
 	case *ir.WhileStmt:
 		if p.exprCallsAsync(pc, pkg, s.Cond) {

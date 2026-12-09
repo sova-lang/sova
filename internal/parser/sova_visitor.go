@@ -230,6 +230,9 @@ type SovaVisitor interface {
 	// Visit a parse tree produced by SovaParser#ComposableSwitchChild.
 	VisitComposableSwitchChild(ctx *ComposableSwitchChildContext) interface{}
 
+	// Visit a parse tree produced by SovaParser#composableChildStmt.
+	VisitComposableChildStmt(ctx *ComposableChildStmtContext) interface{}
+
 	// Visit a parse tree produced by SovaParser#methodName.
 	VisitMethodName(ctx *MethodNameContext) interface{}
 

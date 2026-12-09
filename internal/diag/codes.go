@@ -87,6 +87,9 @@ var (
 	ErrCrossSideReference             = templateErr(CategorySemantic, "'%s' is declared on the %s and cannot be used from a %s file unless it is wired; add `wire` to its declaration")
 	ErrWireUnknownOption              = templateErr(CategorySemantic, "unknown wire option '%s'; known options are: %s")
 	ErrWireOptionInvalidValue         = templateErr(CategorySemantic, "wire option '%s' must be %s")
+	ErrConstReassignment              = templateErr(CategorySemantic, "cannot assign to const '%s'; declare it with `let` if it needs to change")
+	ErrUnknownAnnotation              = templateErr(CategorySemantic, "unknown annotation '@%s'; it is neither a built-in annotation nor a synth declared in an imported `on synth` package")
+	ErrSynthOutsideSynthFile          = templateErr(CategorySemantic, "synth '%s' must be declared in a file marked `on synth`; synths in other files are ignored")
 
 	ErrTypeMismatch        = templateErr(CategoryType, "Type mismatch: expected %s, got %s")
 	ErrTypeNotIndexable    = templateErr(CategoryType, "Type %s is not indexable")

@@ -45,6 +45,7 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 
 	rulesets := map[string]map[string]ir.WireOptValue{}
 	options := newWireOptionValidator(pc)
+	p.reportReactiveConsts(pc)
 
 	for _, pkg := range pc.Pkgs {
 		for _, f := range pkg.Files {
@@ -184,10 +185,6 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 
 					isReactive := hasAnnotation(vd.Annotations, "reactive")
 					if isReactive {
-						if vd.IsConst {
-							pc.Diag.Report(diag.ErrReactiveOnConst, vd.Span(), targetName(vd))
-						}
-
 						needsManager = true
 						reactiveWireVars = append(reactiveWireVars, vd)
 					}
@@ -1155,6 +1152,24 @@ func paramBindName(p *ir.FuncParam) string {
 	}
 
 	return p.Name.Name
+}
+
+func (p *PassAnalyzeWire) reportReactiveConsts(pc *PassContext) {
+	for _, pkg := range pc.Pkgs {
+		for _, f := range pkg.Files {
+			if f == nil || f.Hir == nil {
+				continue
+			}
+
+			ir.WalkStmts(f.Hir.Statements, func(n ir.Node) ir.WalkAction {
+				if vd, ok := n.(*ir.VarDeclStmt); ok && vd.IsConst && hasAnnotation(vd.Annotations, "reactive") {
+					pc.Diag.Report(diag.ErrReactiveOnConst, vd.Span(), targetName(vd))
+				}
+
+				return ir.WalkContinue
+			})
+		}
+	}
 }
 
 func (p *PassAnalyzeWire) bindParamAnnotations(pc *PassContext, pkg *ir.PackageContext, fn *ir.FuncDeclStmt) {
