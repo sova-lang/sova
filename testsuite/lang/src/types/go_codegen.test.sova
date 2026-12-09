@@ -1,0 +1,158 @@
+package langsuite/types on test
+
+func parseCount(s: string): (int, option<error>) {
+    if s == "" {
+        return 0, error("empty")
+    }
+    return 7, none
+}
+
+func pairOf(): (int, string) {
+    return 3, "three"
+}
+
+test "int literal in returned tuple destructures" {
+    let n, s = pairOf()
+    assert n == 3
+    assert s == "three"
+}
+
+test "int literals in tuple literal destructure" {
+    let a, b = (1, 2)
+    assert a + b == 3
+}
+
+test "option error tuple slot holds error" {
+    let n, err = parseCount("")
+    assert n == 0
+    assert err != none
+    assert err!.message == "empty"
+}
+
+test "option error tuple slot holds none" {
+    let n, err = parseCount("x")
+    assert n == 7
+    assert err == none
+}
+
+func describe(x: option<int>): string {
+    if x == none {
+        return "none"
+    }
+    return "some " + (x! as string)
+}
+
+test "plain value passed to option param is wrapped" {
+    assert describe(5) == "some 5"
+    assert describe(none) == "none"
+}
+
+type ZeroCtor {
+    count: int
+
+    new() {
+        this.count = 10
+    }
+
+    func bump(): int {
+        this.count += 1
+        return this.count
+    }
+}
+
+test "explicit zero-arg ctor runs" {
+    let z = new ZeroCtor()
+    assert z.count == 10
+    let bumped = z.bump()
+    assert bumped == 11
+}
+
+type NoFields {
+    func greet(): string { return "hi" }
+}
+
+test "method call directly on new of fieldless type" {
+    assert new NoFields().greet() == "hi"
+}
+
+enum Planet(mass: int) {
+    Mercury(1),
+    Venus(5)
+
+    func isVenus(): bool { return this == Planet.Venus }
+}
+
+test "method on enum value" {
+    assert Planet.Venus.isVenus()
+    let p = Planet.Mercury
+    assert !p.isVenus()
+}
+
+func lookupKey(k: string): option<int> {
+    if k == "a" {
+        return 1
+    }
+    return none
+}
+
+func guardedPlus(k: string): int {
+    let v = lookupKey(k)
+    guard v return -1
+    return v! + 100
+}
+
+test "guard on option then unwrap" {
+    assert guardedPlus("a") == 101
+    assert guardedPlus("b") == -1
+}
+
+test "bitwise not" {
+    let x = 5
+    assert ~x == -6
+}
+
+func countAny(xs: []any): int {
+    return len(xs)
+}
+
+test "int slice assigned to any slice" {
+    let ints: []int = [1, 2, 3]
+    let anys: []any = ints
+    assert len(anys) == 3
+    assert countAny(ints) == 3
+    let second = anys[1] as int
+    assert second == 2
+}
+
+test "float literal cast to int truncates" {
+    let truncated = 3.7 as int
+    assert truncated == 3
+}
+
+test "float concatenation uses shortest form" {
+    let f = 2.25
+    assert "f=" + f == "f=2.25"
+}
+
+test "instanceof string inside any" {
+    let s: any = "42"
+    assert s instanceof string
+    let n: any = 42
+    assert !(n instanceof string)
+}
+
+type Holder<T> {
+    value: T
+
+    new(v: T) {
+        this.value = v
+    }
+
+    func get(): T { return this.value }
+}
+
+test "generic method result assigned to concrete type" {
+    let h = new Holder<int>(41)
+    let g: int = h.get()
+    assert g + 1 == 42
+}
