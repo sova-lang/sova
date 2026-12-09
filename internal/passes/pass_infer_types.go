@@ -1329,6 +1329,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 
 			if cur != 0 && cur != pc.Types.TypError() {
 				preTypeEmptyLiteralFromContext(pc.Types, st.Value, cur)
+				p.applyLiteralTypeHint(pc, st.Value, cur)
 			}
 
 			valTyp := p.synthesizeTypeFromExpr(pc, st.Value)
@@ -1345,8 +1346,10 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 				switch recvTy.Kind {
 				case ir.TK_Map:
 					preTypeEmptyLiteralFromContext(pc.Types, st.Value, recvTy.ValueType)
+					p.applyLiteralTypeHint(pc, st.Value, recvTy.ValueType)
 				case ir.TK_Slice, ir.TK_Array:
 					preTypeEmptyLiteralFromContext(pc.Types, st.Value, recvTy.ElemType)
+					p.applyLiteralTypeHint(pc, st.Value, recvTy.ElemType)
 				}
 			}
 
@@ -1393,6 +1396,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 			if len(st.Targets) == 1 && st.Targets[0].Name != nil && st.Targets[0].Name.Sym != 0 {
 				if tgtSym, ok := pc.Pkg.Syms.GetByID(st.Targets[0].Name.Sym); ok {
 					preTypeEmptyLiteralFromContext(pc.Types, st.Value, tgtSym.Typ)
+					p.applyLiteralTypeHint(pc, st.Value, tgtSym.Typ)
 				}
 			}
 
@@ -1463,6 +1467,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 			for i, result := range st.Results {
 				if p.currentReturnTyp != 0 {
 					preTypeEmptyLiteralFromContext(pc.Types, result, p.currentReturnTyp)
+					p.applyLiteralTypeHint(pc, result, p.returnSlotType(pc, len(st.Results), i))
 				}
 
 				rt := p.synthesizeTypeFromExpr(pc, result)
@@ -2130,6 +2135,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 				_ = p.synthesizeTypeFromExpr(pc, el)
 			}
 
+			p.checkLiteralElements(pc, x, false)
 			return existing
 		}
 
@@ -2160,6 +2166,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 				_ = p.synthesizeTypeFromExpr(pc, entry.Value)
 			}
 
+			p.checkLiteralElements(pc, x, false)
 			return existing
 		}
 
@@ -3163,7 +3170,113 @@ func (p *PassInferTypes) applyLiteralTypeHint(pc *PassContext, e ir.Expr, hint i
 		case ir.TK_Option:
 			p.applyLiteralTypeHint(pc, e, ty.ElemType)
 		}
+
+	case *ir.TupleLiteral:
+		if ty.Kind == ir.TK_Option {
+			p.applyLiteralTypeHint(pc, e, ty.ElemType)
+			return
+		}
+
+		if ty.Kind != ir.TK_Tuple || len(ty.Fields) != len(lit.Elems) {
+			return
+		}
+
+		for i := range lit.Elems {
+			p.applyLiteralTypeHint(pc, lit.Elems[i], ty.Fields[i].Type)
+		}
+
+		if lit.GetType() == 0 {
+			return
+		}
+
+		fields := make([]ir.TupleField, len(lit.Elems))
+		for i, el := range lit.Elems {
+			if el.GetType() == 0 {
+				return
+			}
+
+			fields[i] = ir.TupleField{Type: el.GetType()}
+		}
+
+		lit.SetType(pc.Types.TupleOf(fields...))
 	}
+}
+
+func (p *PassInferTypes) returnSlotType(pc *PassContext, resultCount, index int) ir.TypID {
+	if resultCount == 1 {
+		return p.currentReturnTyp
+	}
+
+	ty, ok := pc.Types.GetByID(p.currentReturnTyp)
+	if !ok || ty.Kind != ir.TK_Tuple || len(ty.Fields) != resultCount {
+		return 0
+	}
+
+	return ty.Fields[index].Type
+}
+
+func (p *PassInferTypes) checkLiteralElements(pc *PassContext, e ir.Expr, deep bool) {
+	check := func(dst ir.TypID, el ir.Expr) {
+		if deep && isCollectionLiteral(el) {
+			p.checkLiteralElements(pc, el, true)
+			return
+		}
+
+		src := el.GetType()
+		if dst == 0 || src == 0 || src == pc.Types.TypError() || dst == pc.Types.TypError() {
+			return
+		}
+
+		if ok, _ := isTypeAssignable(pc.Types, dst, src); !ok {
+			pc.Diag.Report(diag.ErrTypeMismatch, el.Span(), typeName(pc, dst), typeName(pc, src))
+		}
+	}
+
+	ty, ok := pc.Types.GetByID(e.GetType())
+	if !ok {
+		return
+	}
+
+	switch lit := e.(type) {
+	case *ir.ArrayLiteral:
+		if ty.Kind != ir.TK_Slice && ty.Kind != ir.TK_Array {
+			return
+		}
+
+		for _, el := range lit.Elems {
+			check(ty.ElemType, el)
+		}
+
+	case *ir.MapLiteral:
+		if ty.Kind != ir.TK_Map {
+			return
+		}
+
+		for _, entry := range lit.Entries {
+			check(ty.KeyType, entry.Key)
+			check(ty.ValueType, entry.Value)
+		}
+
+	case *ir.TupleLiteral:
+		if !deep {
+			return
+		}
+
+		for _, el := range lit.Elems {
+			if isCollectionLiteral(el) {
+				p.checkLiteralElements(pc, el, true)
+			}
+		}
+	}
+}
+
+func isCollectionLiteral(e ir.Expr) bool {
+	switch e.(type) {
+	case *ir.ArrayLiteral, *ir.MapLiteral, *ir.TupleLiteral:
+		return true
+	}
+
+	return false
 }
 
 type noneNarrowing struct {
@@ -4354,6 +4467,7 @@ func (p *PassInferTypes) synthesizeFuncCallExprType(pc *PassContext, x *ir.FuncC
 			argTypes[i] = p.synthesizeTypeFromExpr(pc, arg.Expr)
 			if i < len(funcTyDef.Func.Params) && funcTyDef.Func.Params[i] != nil && funcTyDef.Func.Params[i].Type != nil {
 				p.applyLiteralTypeHint(pc, arg.Expr, funcTyDef.Func.Params[i].Type.Typ)
+				p.checkLiteralElements(pc, arg.Expr, true)
 				argTypes[i] = arg.Expr.GetType()
 			}
 		}

@@ -1084,10 +1084,67 @@ func (e *CodeEmitter) buildBinaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 		}
 	}
 
+	if isFloatBinaryOp(ctx.Types, x) {
+		left := e.buildFloatOperand(ctx, pkg, f, x.Left)
+		right := e.buildFloatOperand(ctx, pkg, f, x.Right)
+		return jen.Parens(left).Op(string(x.Op)).Parens(right)
+	}
+
 	left := e.buildExpr(ctx, pkg, f, x.Left)
 	right := e.buildExpr(ctx, pkg, f, x.Right)
 	op := string(x.Op)
 	return jen.Parens(left).Op(op).Parens(right)
+}
+
+func isFloatBinaryOp(tt *ir.TypeTable, x *ir.BinaryExpr) bool {
+	switch x.Op {
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpDiv, ir.OpEq, ir.OpNeq, ir.OpLt, ir.OpLte, ir.OpGt, ir.OpGte:
+	default:
+		return false
+	}
+
+	left := goNumericPrimitiveName(x.Left.GetType(), tt)
+	right := goNumericPrimitiveName(x.Right.GetType(), tt)
+	if left == "" || right == "" {
+		return false
+	}
+
+	return left == "float64" || right == "float64"
+}
+
+func (e *CodeEmitter) buildFloatOperand(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, operand ir.Expr) jen.Code {
+	if isNumericLiteral(operand) {
+		for {
+			grouped, ok := operand.(*ir.GroupedExpr)
+			if !ok {
+				break
+			}
+
+			operand = grouped.Expr
+		}
+
+		return jen.Id("float64").Call(e.buildExpr(ctx, pkg, f, operand))
+	}
+
+	built := e.buildExpr(ctx, pkg, f, operand)
+	if operand.GetType() != ctx.Types.PrimFloat() {
+		return jen.Id("float64").Call(built)
+	}
+
+	return built
+}
+
+func isNumericLiteral(expr ir.Expr) bool {
+	switch x := expr.(type) {
+	case *ir.LitInt, *ir.LitFloat:
+		return true
+	case *ir.GroupedExpr:
+		return isNumericLiteral(x.Expr)
+	case *ir.UnaryExpr:
+		return (x.Op == ir.OpSub || x.Op == ir.OpAdd) && isNumericLiteral(x.Expr)
+	}
+
+	return false
 }
 
 func (e *CodeEmitter) buildCoalesceExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.CoalesceExpr) *jen.Statement {
@@ -1794,16 +1851,13 @@ func isErasedToAny(ctx *codegen.EmitContext, typ ir.TypID) bool {
 
 func (e *CodeEmitter) buildArrayLiteral(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.ArrayLiteral) *jen.Statement {
 	elements := make([]jen.Code, len(x.Elems))
-	liftToAny := false
-	if litTy, ok := ctx.Types.GetByID(x.GetType()); ok && (litTy.Kind == ir.TK_Slice || litTy.Kind == ir.TK_Array) && isErasedToAny(ctx, litTy.ElemType) {
-		liftToAny = true
+	var elemTyp ir.TypID
+	if litTy, ok := ctx.Types.GetByID(x.GetType()); ok && (litTy.Kind == ir.TK_Slice || litTy.Kind == ir.TK_Array) {
+		elemTyp = litTy.ElemType
 	}
 
 	for i, elem := range x.Elems {
-		elements[i] = e.buildExpr(ctx, pkg, f, elem)
-		if liftToAny {
-			elements[i] = wrapPrimitiveForAny(ctx, elem, elements[i])
-		}
+		elements[i] = e.coerceLiteralElement(ctx, pkg, f, elemTyp, elem)
 	}
 
 	return typeToGoWithContext(ctx, pkg, ctx.Types, x.GetType()).(*jen.Statement).Values(elements...)
@@ -1819,17 +1873,8 @@ func (e *CodeEmitter) buildMapLiteral(ctx *codegen.EmitContext, pkg *ir.PackageC
 	}
 
 	for _, entry := range x.Entries {
-		var key jen.Code = e.buildExpr(ctx, pkg, f, entry.Key)
-		if isErasedToAny(ctx, keyTyp) {
-			key = wrapPrimitiveForAny(ctx, entry.Key, key)
-		}
-
-		var value jen.Code = e.buildExpr(ctx, pkg, f, entry.Value)
-		if isErasedToAny(ctx, valueTyp) {
-			value = wrapPrimitiveForAny(ctx, entry.Value, value)
-		}
-
-		dict[key] = value
+		key := e.coerceLiteralElement(ctx, pkg, f, keyTyp, entry.Key)
+		dict[key] = e.coerceLiteralElement(ctx, pkg, f, valueTyp, entry.Value)
 	}
 
 	return typeToGoWithContext(ctx, pkg, ctx.Types, x.GetType()).(*jen.Statement).Values(dict)

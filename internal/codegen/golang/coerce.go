@@ -90,6 +90,23 @@ func (e *CodeEmitter) coerceValue(ctx *codegen.EmitContext, pkg *ir.PackageConte
 	return expr
 }
 
+func (e *CodeEmitter) coerceLiteralElement(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, elemTyp ir.TypID, elem ir.Expr) jen.Code {
+	built := e.buildExpr(ctx, pkg, f, elem)
+	if elemTyp == 0 {
+		return built
+	}
+
+	if isErasedToAny(ctx, elemTyp) {
+		return wrapPrimitiveForAny(ctx, elem, built)
+	}
+
+	if needsOptionWrap(ctx.Types, elemTyp, elem.GetType()) {
+		return e.coerceValue(ctx, pkg, elemTyp, elem.GetType(), built)
+	}
+
+	return built
+}
+
 func (e *CodeEmitter) coerceStructural(ctx *codegen.EmitContext, pkg *ir.PackageContext, dst, src ir.TypID, expr jen.Code) jen.Code {
 	if dst == 0 || src == 0 || dst == src {
 		return nil
