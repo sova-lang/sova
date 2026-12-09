@@ -1,0 +1,117 @@
+package langsuite/generics on test
+
+type NBox<T> {
+    value: T
+
+    func get(): T { return this.value }
+}
+
+type NPair<A, B> {
+    first: A
+    second: B
+}
+
+using NestedBox = NBox<NBox<int>>
+
+func nIdentity<T>(x: T): T { return x }
+
+func nInner(b: NBox<NBox<int>>): int { return b.value.value }
+
+func nWrap(n: int): NBox<NBox<int>> { return new NBox<NBox<int>>(value: new NBox<int>(value: n)) }
+
+func nMaybe(n: int): option<NBox<int>> {
+    if n < 0 { return none }
+    return new NBox<int>(value: n)
+}
+
+func nCount(m: map<string, option<int>>): int { return len(m) }
+
+test "nested closer in variable annotation" {
+    let b: NBox<NBox<int>> = new NBox<NBox<int>>(value: new NBox<int>(value: 7))
+    assert b.value.value == 7
+    assert b.get().get() == 7
+}
+
+test "triple nested closer" {
+    let b: NBox<NBox<NBox<int>>> = new NBox<NBox<NBox<int>>>(value: new NBox<NBox<int>>(value: new NBox<int>(value: 3)))
+    assert b.value.value.value == 3
+}
+
+test "nested closer in params and returns" {
+    assert nInner(nWrap(5)) == 5
+}
+
+test "nested closer in option of generic" {
+    let o: option<NBox<int>> = nMaybe(4)
+    assert (o ?? new NBox<int>(value: 0)).value == 4
+    assert nMaybe(-1) == none
+    let empty: option<option<int>> = none
+    assert empty == none
+}
+
+test "nested closer in map value type" {
+    let m: map<string, option<int>> = {}
+    assert nCount(m) == 0
+    let boxes: map<string, NBox<NBox<int>>> = {"x": nWrap(3)}
+    assert boxes["x"].value.value == 3
+}
+
+test "nested closer in slice of option of map" {
+    let first: option<map<string, int>> = {"k": 2}
+    let xs: []option<map<string, int>> = [first]
+    assert len(xs) == 1
+    assert xs[0]!["k"] == 2
+}
+
+test "nested closer in generic pair" {
+    let p: NPair<NBox<int>, NBox<string>> = new NPair<NBox<int>, NBox<string>>(first: new NBox<int>(value: 1), second: new NBox<string>(value: "s"))
+    assert p.first.value == 1
+    assert p.second.value == "s"
+}
+
+test "nested closer in turbofish and explicit call" {
+    let a = nIdentity::<NBox<int>>(new NBox<int>(value: 9))
+    assert a.value == 9
+    let b = nIdentity<NBox<NBox<int>>>(nWrap(8))
+    assert b.value.value == 8
+}
+
+test "nested closer in type alias" {
+    let b: NestedBox = nWrap(6)
+    assert nInner(b) == 6
+}
+
+test "nested closer in function type" {
+    let f: func(b: NBox<NBox<int>>): option<NBox<int>> = func(b: NBox<NBox<int>>): option<NBox<int>> { return b.value }
+    assert (f(nWrap(2)) ?? new NBox<int>(value: 0)).value == 2
+}
+
+test "separated nested closers still parse" {
+    let b: NBox<NBox<int> > = nWrap(1)
+    assert b.value.value == 1
+}
+
+test "shift right operator" {
+    assert 8 >> 1 == 4
+    assert 256 >> 2 >> 3 == 8
+    assert (1 << 4) >> 2 == 4
+    let n = 3
+    assert 64 >> n == 8
+}
+
+test "shift right assignment" {
+    let x = 64
+    x >>= 1
+    assert x == 32
+    x >>= 3
+    assert x == 4
+    x <<= 2
+    assert x == 16
+}
+
+test "comparison next to generic closers" {
+    let b = nWrap(5)
+    assert b.value.value > 4
+    assert b.value.value >= 5
+    assert 1 < 2
+}
