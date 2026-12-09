@@ -2237,6 +2237,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 
 func (p *PassInferTypes) synthesizeComposableCallType(pc *PassContext, x *ir.ComposableCallExpr) ir.TypID {
 	tt := pc.Types
+	x.Callee = qualifyComposableCallee(pc, x.Callee)
 	calleeSym := composableCalleeSym(x.Callee)
 	if calleeSym == 0 {
 		pc.Diag.Report(diag.ErrTypeMismatch, x.Span(), "composable type", "expression")
@@ -2316,6 +2317,47 @@ func (p *PassInferTypes) synthesizeComposableCallType(pc *PassContext, x *ir.Com
 	x.TargetTyp = sym.Typ
 	x.SetType(sym.Typ)
 	return sym.Typ
+}
+
+func qualifyComposableCallee(pc *PassContext, callee ir.Expr) ir.Expr {
+	access, ok := callee.(*ir.FieldAccessExpr)
+	if !ok || len(access.Fields) != 1 {
+		return callee
+	}
+
+	base, ok := access.Expr.(*ir.VarRef)
+	if !ok || base.Ref.Sym == 0 || base.Ref.Qualifier != "" {
+		return callee
+	}
+
+	pkgSym, ok := pc.Pkg.Syms.GetByID(base.Ref.Sym)
+	if !ok || pkgSym.Kind != ir.SK_Package {
+		return callee
+	}
+
+	target := findPackageByPath(pc, pkgSym.PackagePath)
+	if target == nil {
+		return callee
+	}
+
+	field := access.Fields[0]
+	memberSym, ok := target.Scopes.LookupOnlyCurrent(target.Root, field.Name)
+	if !ok {
+		return callee
+	}
+
+	member, ok := target.Syms.GetByID(memberSym)
+	if !ok {
+		return callee
+	}
+
+	ty, ok := pc.Types.GetByID(member.Typ)
+	if !ok || ty.Kind != ir.TK_Struct || !ty.Struct.IsComposable {
+		return callee
+	}
+
+	base.Ref = ir.NameRef{Name: field.Name, Qualifier: base.Ref.Name, Sym: memberSym, Span: field.Span}
+	return base
 }
 
 func composableCalleeSym(callee ir.Expr) ir.SymID {
@@ -4133,6 +4175,7 @@ func (p *PassInferTypes) synthesizeFuncCallExprType(pc *PassContext, x *ir.FuncC
 		}
 	}
 
+	x.Callee = qualifyComposableCallee(pc, x.Callee)
 	p.rewriteComposableCalleeToCtor(pc, x, prelimArgTypes)
 
 	funcTy := p.synthesizeTypeFromExpr(pc, x.Callee)
