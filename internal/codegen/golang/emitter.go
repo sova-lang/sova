@@ -1216,6 +1216,12 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 
 	for _, fld := range fields {
 		ty, ok := ctx.Types.GetByID(curType)
+		if index := ir.TupleFieldIndex(ty, fld.Name); ok && index >= 0 {
+			curType = ty.Fields[index].Type
+			cur = jen.Add(cur).Index(jen.Lit(index)).Assert(typeToGoWithContext(ctx, pkg, ctx.Types, curType))
+			continue
+		}
+
 		if ok && ty.Kind == ir.TK_Struct {
 			found := false
 			for _, sf := range ty.Struct.Fields {

@@ -215,6 +215,21 @@ func TupleType(fields ...TupleField) *Type {
 	return ty
 }
 
+// TupleFieldIndex returns the position of the named field in a tuple type, or -1 when the tuple has no field with that name.
+func TupleFieldIndex(ty *Type, name string) int {
+	if ty == nil || ty.Kind != TK_Tuple || name == "" {
+		return -1
+	}
+
+	for i, field := range ty.Fields {
+		if field.Name == name {
+			return i
+		}
+	}
+
+	return -1
+}
+
 type TupleField struct {
 	Name string
 	Type TypID

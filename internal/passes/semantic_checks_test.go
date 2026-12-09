@@ -1,6 +1,7 @@
 package passes_test
 
 import (
+	"strings"
 	"testing"
 
 	"sova/internal/diag"
@@ -37,5 +38,13 @@ func TestLetReassignmentIsAllowed(t *testing.T) {
 	src := "package app\n\nfunc main() {\n    let counter = 1\n    counter = 2\n    counter++\n    println(counter)\n}\n"
 	if errs := diagnosticsWithCode(t, map[string]string{"main.sova": src}, diag.ErrConstReassignment); len(errs) != 0 {
 		t.Fatalf("unexpected const reassignment errors: %q", errs)
+	}
+}
+
+func TestUnknownTupleFieldIsReported(t *testing.T) {
+	src := "package app\n\nfunc main() {\n    let a = 1\n    let p: (x: int, y: int) = (a, a)\n    println(p.z)\n}\n"
+	errs := diagnosticsWithCode(t, map[string]string{"main.sova": src}, diag.ErrTypeNotIndexable)
+	if len(errs) != 1 || !strings.Contains(errs[0], "no field 'z'") {
+		t.Fatalf("want one unknown tuple field error, got %q", errs)
 	}
 }

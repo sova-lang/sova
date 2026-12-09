@@ -234,7 +234,10 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 		for _, field := range fields {
 			ty, ok := ctx.Types.GetByID(curType)
 			lastWasMethod = false
-			if ok && ty.Kind == ir.TK_Enum {
+			if index := ir.TupleFieldIndex(ty, field.Name); ok && index >= 0 {
+				base = base.Index(jsgen.Lit(index))
+				curType = ty.Fields[index].Type
+			} else if ok && ty.Kind == ir.TK_Enum {
 
 				isCaseAccess := false
 				for _, c := range ty.Enum.Cases {

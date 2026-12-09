@@ -1,0 +1,27 @@
+package langsuite/types on test
+
+func namedPoint(): (x: int, label: string) {
+    let x = 7
+    return x, "p"
+}
+
+test "named tuple field access on local" {
+    let a = 3
+    let b = 4
+    let p: (x: int, y: int) = (a, b)
+    assert p.x + p.y == 7
+}
+
+test "named tuple field access on call result" {
+    assert namedPoint().label == "p"
+    let q = namedPoint()
+    assert q.x * 2 == 14
+}
+
+test "channel recv result fields" {
+    let ch = chan<string>(1)
+    ch.send("hi")
+    let r = ch.recv()
+    assert r.ok
+    assert r.value == "hi"
+}

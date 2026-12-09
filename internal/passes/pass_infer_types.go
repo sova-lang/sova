@@ -3904,6 +3904,16 @@ func (p *PassInferTypes) synthesizeFieldAccessExprType(pc *PassContext, x *ir.Fi
 
 			cur = ty.ValueType
 
+		case ir.TK_Tuple:
+			index := ir.TupleFieldIndex(ty, fld.Name)
+			if index < 0 {
+				pc.Diag.Report(diag.ErrTypeNotIndexable, fld.Span, fmt.Sprintf("tuple %s has no field '%s'", typeName(pc, cur), fld.Name))
+				x.SetType(tt.TypError())
+				return tt.TypError()
+			}
+
+			cur = ty.Fields[index].Type
+
 		case ir.TK_Struct:
 			found := false
 			for _, sf := range ty.Struct.Fields {
