@@ -141,6 +141,32 @@ func main() {
 		nil)
 }
 
+func TestExternCalledFromFieldDefaultIsReachable(t *testing.T) {
+	c, js := compileExternSource(t, `package app on frontend
+
+extern {
+    func newHandle(): any = "() => ({ tag: 'handle' })"
+    func log(v: any) = "console.log"
+}
+
+type Holder {
+    handle: any = newHandle()
+    new() {}
+}
+
+func main() {
+    let h = new Holder()
+    log(h.handle)
+}
+`)
+	if c.Diag.Errored() {
+		c.Diag.Print()
+		t.Fatalf("compile produced errors")
+	}
+
+	requireJS(t, js, []string{"// Original name: newHandle", "tag: 'handle'"}, nil)
+}
+
 func TestSharedExternPerSideMappingMissingSideIsDiagnosed(t *testing.T) {
 	c, _ := compileExternSource(t, `package app on shared
 
