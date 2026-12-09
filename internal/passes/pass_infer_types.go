@@ -3077,6 +3077,25 @@ func (p *PassInferTypes) detectNoneNarrowing(pc *PassContext, cond ir.Expr) (the
 	return nil, []noneNarrowing{narrow}
 }
 
+func (p *PassInferTypes) detectGuardNarrowing(pc *PassContext, cond ir.Expr) (noneNarrowing, bool) {
+	ref, ok := cond.(*ir.VarRef)
+	if !ok || ref.Ref.Sym == 0 {
+		return noneNarrowing{}, false
+	}
+
+	sym, ok := pc.Pkg.Syms.GetByID(ref.Ref.Sym)
+	if !ok {
+		return noneNarrowing{}, false
+	}
+
+	ty, ok := pc.Types.GetByID(sym.Typ)
+	if !ok || ty.Kind != ir.TK_Option {
+		return noneNarrowing{}, false
+	}
+
+	return noneNarrowing{pkg: pc.Pkg, sym: ref.Ref.Sym, newTyp: ty.ElemType, prevTyp: sym.Typ}, true
+}
+
 func (p *PassInferTypes) withNarrowedTypes(pc *PassContext, narrowings []noneNarrowing, fn func()) {
 	if len(narrowings) == 0 {
 		fn()
@@ -3113,8 +3132,17 @@ func (p *PassInferTypes) collectReturnTypes(pc *PassContext, stmts []ir.Stmt) []
 		Span diag.TextSpan
 	}
 
-	for _, st := range stmts {
+	for i, st := range stmts {
 		switch s := st.(type) {
+		case *ir.GuardStmt:
+			if narrowing, ok := p.detectGuardNarrowing(pc, s.Cond); ok {
+				p.withNarrowedTypes(pc, []noneNarrowing{narrowing}, func() {
+					types = append(types, p.collectReturnTypes(pc, stmts[i+1:])...)
+				})
+
+				return types
+			}
+
 		case *ir.ReturnStmt:
 			if len(s.Results) == 0 {
 				types = append(types, struct {
@@ -3144,13 +3172,21 @@ func (p *PassInferTypes) collectReturnTypes(pc *PassContext, stmts []ir.Stmt) []
 		case *ir.BlockStmt:
 			types = append(types, p.collectReturnTypes(pc, s.Stmts)...)
 		case *ir.IfStmt:
-			types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(s.Then))...)
+			thenNarrow, elseNarrow := p.detectNoneNarrowing(pc, s.Cond)
+			p.withNarrowedTypes(pc, thenNarrow, func() {
+				types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(s.Then))...)
+			})
 			for _, elif := range s.ElseIfs {
-				types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(elif.Then))...)
+				elifNarrow, _ := p.detectNoneNarrowing(pc, elif.Cond)
+				p.withNarrowedTypes(pc, elifNarrow, func() {
+					types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(elif.Then))...)
+				})
 			}
 
 			if s.Else != nil {
-				types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(s.Else))...)
+				p.withNarrowedTypes(pc, elseNarrow, func() {
+					types = append(types, p.collectReturnTypes(pc, ir.BlockStmts(s.Else))...)
+				})
 			}
 
 		case *ir.SwitchStmt:

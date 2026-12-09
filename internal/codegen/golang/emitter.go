@@ -634,19 +634,32 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 		}
 
 		e.withStmt(block, func() jen.Code {
+			narrowSym, narrowThen := noneNarrowedSymbol(ctx, pkg, s.Cond)
+			thenSym, elseSym := ir.SymID(0), ir.SymID(0)
+			if narrowThen {
+				thenSym = narrowSym
+			} else {
+				elseSym = narrowSym
+			}
+
 			ifs := jen.If(e.buildExpr(ctx, pkg, f, s.Cond)).BlockFunc(func(g *jen.Group) {
-				e.emitBlock(ctx, pkg, f, g, s.Then.Stmts)
+				e.emitNarrowedBlock(ctx, pkg, f, g, thenSym, s.Then.Stmts)
 			})
 
 			for _, elif := range s.ElseIfs {
+				elifSym, elifThen := noneNarrowedSymbol(ctx, pkg, elif.Cond)
+				if !elifThen {
+					elifSym = 0
+				}
+
 				ifs.Else().If(e.buildExpr(ctx, pkg, f, elif.Cond)).BlockFunc(func(g *jen.Group) {
-					e.emitBlock(ctx, pkg, f, g, elif.Then.Stmts)
+					e.emitNarrowedBlock(ctx, pkg, f, g, elifSym, elif.Then.Stmts)
 				})
 			}
 
 			if s.Else != nil {
 				ifs.Else().BlockFunc(func(g *jen.Group) {
-					e.emitBlock(ctx, pkg, f, g, s.Else.Stmts)
+					e.emitNarrowedBlock(ctx, pkg, f, g, elseSym, s.Else.Stmts)
 				})
 			}
 
@@ -1050,6 +1063,10 @@ func (e *CodeEmitter) buildTenaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 
 func (e *CodeEmitter) buildOptionUnwrapExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.OptionUnwrapExpr) *jen.Statement {
 	cur := e.buildExpr(ctx, pkg, f, x.Expr)
+	if x.IsNoOp && !e.isClassMemberRef(ctx, x.Expr) {
+		return cur
+	}
+
 	storage := x.Expr.GetType()
 	if vr, ok := x.Expr.(*ir.VarRef); ok && vr.Ref.Sym != 0 {
 		if sym, ok := pkg.Syms.GetByID(vr.Ref.Sym); ok {
