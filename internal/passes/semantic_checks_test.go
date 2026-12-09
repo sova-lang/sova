@@ -56,6 +56,47 @@ func TestSharedMethodStillRejectsNonSharedBareField(t *testing.T) {
 	}
 }
 
+func TestUnknownAnnotationsAreReported(t *testing.T) {
+	src := "package app on backend\n\n@reactiv\nlet counter = 1\n\ntype Row {\n    @structTag(\"json\", \"id\")\n    @bogus\n    id: int = 0\n}\n\nfunc tag(@cssClass name: string): string {\n    return name\n}\n"
+	errs := diagnosticsWithCode(t, map[string]string{"main.sova": src}, diag.ErrUnknownAnnotation)
+	if len(errs) != 2 || !strings.Contains(errs[0]+errs[1], "@reactiv'") || !strings.Contains(errs[0]+errs[1], "@bogus'") {
+		t.Fatalf("want @reactiv and @bogus reported, got %q", errs)
+	}
+}
+
+func TestSynthAnnotationsAreNotUnknown(t *testing.T) {
+	synth := "package anno on synth\n\nsynth Key on field F {\n    emit on F {\n        @structTag(\"gorm\", \"primaryKey\")\n    }\n}\n"
+	model := "package app on backend\n\nimport \"anno\"\n\ntype Row {\n    @Key\n    id: int = 0\n}\n"
+	if errs := diagnosticsWithCode(t, map[string]string{"anno.sova": synth, "model.sova": model}, diag.ErrUnknownAnnotation); len(errs) != 0 {
+		t.Fatalf("unexpected unknown annotation errors: %q", errs)
+	}
+}
+
+func TestSynthOutsideSynthFileIsReported(t *testing.T) {
+	src := "package app on backend\n\nsynth Key on field F {\n    emit on F {\n        @structTag(\"gorm\", \"primaryKey\")\n    }\n}\n"
+	errs := diagnosticsWithCode(t, map[string]string{"main.sova": src}, diag.ErrSynthOutsideSynthFile)
+	if len(errs) != 1 || !strings.Contains(errs[0], "'Key'") {
+		t.Fatalf("want synth Key reported, got %q", errs)
+	}
+}
+
+func TestReactiveConstIsReported(t *testing.T) {
+	src := "package app on backend\n\n@reactive\nconst limit = 3\n\n@reactive wire const total: int = 1\n\n@reactive\nlet counter = 0\n\nfunc main() {\n    @reactive\n    const local = 1\n    println(local + limit + counter)\n}\n"
+	errs := diagnosticsWithCode(t, map[string]string{"main.sova": src}, diag.ErrReactiveOnConst)
+	if len(errs) != 3 {
+		t.Fatalf("want 3 reactive const errors, got %d: %q", len(errs), errs)
+	}
+}
+
+func TestSynthTrailingDefaultsMayBeOmitted(t *testing.T) {
+	synth := "package anno on synth\n\nsynth Tag(key: string, value: string = \"v\") on field F {\n    emit on F {\n        @structTag(key, value)\n    }\n}\n"
+	model := "package app on backend\n\nimport \"anno\"\n\ntype Row {\n    @Tag(\"json\")\n    a: int = 0\n    @Tag(\"json\", \"b\")\n    b: int = 0\n    @Tag()\n    c: int = 0\n    @Tag(\"x\", \"y\", \"z\")\n    d: int = 0\n}\n"
+	errs := diagnosticsWithCode(t, map[string]string{"anno.sova": synth, "model.sova": model}, diag.ErrSynthArgCountMismatch)
+	if len(errs) != 2 || !strings.Contains(errs[0]+errs[1], "expects 1 argument(s), got 0") || !strings.Contains(errs[0]+errs[1], "expects 2 argument(s), got 3") {
+		t.Fatalf("want only the empty and the overlong call reported, got %q", errs)
+	}
+}
+
 func TestUnknownTupleFieldIsReported(t *testing.T) {
 	src := "package app\n\nfunc main() {\n    let a = 1\n    let p: (x: int, y: int) = (a, a)\n    println(p.z)\n}\n"
 	errs := diagnosticsWithCode(t, map[string]string{"main.sova": src}, diag.ErrTypeNotIndexable)

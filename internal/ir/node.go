@@ -54,6 +54,8 @@ type File struct {
 	Package    PackagePath
 	Side       SideSpec
 	Statements []Stmt
+
+	AnnotationUses []NameRef
 }
 
 func (*File) declNode() {}

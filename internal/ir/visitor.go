@@ -18,6 +18,7 @@ type HirVisitor struct {
 	tokens    *antlr.CommonTokenStream
 
 	composableFlowDepth int
+	annotationUses      []NameRef
 }
 
 func NewVisitor(filename string, nodeAlloc *IdAlloc, diag *diag.DiagnosticsBag) *HirVisitor {
@@ -350,6 +351,7 @@ func (v *HirVisitor) VisitFile(ctx *parser.FileContext) any {
 		Side:    SideSpec{Kind: SideShared},
 	}
 
+	v.annotationUses = nil
 	if fh := ctx.FileHeader(); fh != nil {
 		if hi, ok := v.Visit(fh).(*fileHeaderOut); ok && hi != nil {
 			f.Package = hi.pkg
@@ -367,6 +369,7 @@ func (v *HirVisitor) VisitFile(ctx *parser.FileContext) any {
 	}
 
 	f.Statements = flattenWireGroups(f.Statements)
+	f.AnnotationUses = v.annotationUses
 	return f
 }
 
@@ -3399,6 +3402,7 @@ func (v *HirVisitor) collectAnnotations(ctxs []parser.IAnnotationContext) []Anno
 		if id := ac.ID(); id != nil {
 			tok := id.GetSymbol()
 			anno.Name = NameRef{Name: tok.GetText(), Span: v.spanFromTok(tok)}
+			v.annotationUses = append(v.annotationUses, anno.Name)
 		}
 
 		for _, argCtx := range ac.AllAnnotationArg() {

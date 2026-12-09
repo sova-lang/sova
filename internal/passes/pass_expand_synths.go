@@ -24,6 +24,8 @@ func (p *PassExpandSynths) NoErrors() bool     { return false }
 func (p *PassExpandSynths) Run(pc *PassContext) error {
 	registry := p.buildRegistry(pc)
 	pc.Cache[SynthRegistryCacheKey] = registry
+	p.reportMisplacedSynths(pc)
+	p.reportUnknownAnnotations(pc, registry)
 	if len(registry) == 0 {
 		return nil
 	}
@@ -39,6 +41,67 @@ func (p *PassExpandSynths) Run(pc *PassContext) error {
 
 	exp.diagnoseRemaining(exp.collectSites())
 	return nil
+}
+
+var builtinAnnotationNames = map[string]bool{
+	"reactive":  true,
+	"structTag": true,
+	"cssClass":  true,
+	"embed":     true,
+	"asset":     true,
+	"value":     true,
+	"builtin":   true,
+	"query":     true,
+	"path":      true,
+	"header":    true,
+	"cookie":    true,
+	"body":      true,
+}
+
+func (p *PassExpandSynths) reportMisplacedSynths(pc *PassContext) {
+	for _, pkg := range pc.Pkgs {
+		if pkg == nil {
+			continue
+		}
+
+		for _, f := range pkg.Files {
+			if f == nil || f.Hir == nil || f.Hir.Side.Kind == ir.SideSynth {
+				continue
+			}
+
+			for _, st := range f.Hir.Statements {
+				if sd, ok := st.(*ir.SynthDeclStmt); ok {
+					pc.Diag.Report(diag.ErrSynthOutsideSynthFile, sd.Name.Span, sd.Name.Name)
+				}
+			}
+		}
+	}
+}
+
+func (p *PassExpandSynths) reportUnknownAnnotations(pc *PassContext, registry map[string]*ir.SynthDeclStmt) {
+	for _, pkg := range pc.Pkgs {
+		if pkg == nil {
+			continue
+		}
+
+		for _, f := range pkg.Files {
+			if f == nil || f.Hir == nil || f.Hir.Side.Kind == ir.SideSynth {
+				continue
+			}
+
+			for _, use := range f.Hir.AnnotationUses {
+				if use.Name == "" || builtinAnnotationNames[use.Name] {
+					continue
+				}
+
+				if _, ok := registry[use.Name]; ok {
+					continue
+				}
+
+				pc.Diag.Report(diag.ErrUnknownAnnotation, use.Span, use.Name)
+			}
+		}
+	}
 }
 
 func (p *PassExpandSynths) buildRegistry(pc *PassContext) map[string]*ir.SynthDeclStmt {
@@ -493,7 +556,11 @@ func (e *synthExpander) expandSite(site synthBind, anns *[]ir.Annotation) bool {
 			continue
 		}
 
-		if want, got := len(sd.Params), len(a.Args); want != got {
+		if want, got := synthRequiredArgCount(sd), len(a.Args); got < want || got > len(sd.Params) {
+			if got > len(sd.Params) {
+				want = len(sd.Params)
+			}
+
 			e.pc.Diag.Report(diag.ErrSynthArgCountMismatch, a.Name.Span, a.Name.Name, want, got)
 			continue
 		}
@@ -550,12 +617,39 @@ func (e *synthExpander) expandSite(site synthBind, anns *[]ir.Annotation) bool {
 			}
 		}
 
+		if len(paramSubs) < synthNamedParamCount(sd) {
+			e.pc.Diag.Report(diag.ErrSynthArgCountMismatch, a.Name.Span, a.Name.Name, synthRequiredArgCount(sd), len(a.Args))
+			continue
+		}
+
 		emitted := e.interpretBody(sd.Body, env, sd.Target.BindName, paramSubs)
 		out = append(out, emitted...)
 	}
 
 	*anns = out
 	return true
+}
+
+func synthRequiredArgCount(sd *ir.SynthDeclStmt) int {
+	required := 0
+	for i, prm := range sd.Params {
+		if prm == nil || prm.Default == nil {
+			required = i + 1
+		}
+	}
+
+	return required
+}
+
+func synthNamedParamCount(sd *ir.SynthDeclStmt) int {
+	count := 0
+	for _, prm := range sd.Params {
+		if prm != nil && prm.Name.Name != "" {
+			count++
+		}
+	}
+
+	return count
 }
 
 func paramSlotKey(name string) string { return "@param:" + name }
