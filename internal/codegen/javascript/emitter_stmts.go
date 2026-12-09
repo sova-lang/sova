@@ -730,10 +730,17 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 			body = append(body, e.buildStmtAsCode(ctx, pkg, f, stmt))
 		}
 
-		if isIterable {
+		if ctx.Types.IsTypeOfKind(s.CondIn.IterExpr.GetType(), ir.TK_Chan) {
+			e.usesChanRuntime = true
+			loopStmt = buildChanLoop(iterExpr, inFirstVar, body)
+		} else if isIterable {
 			loopStmt = e.buildIterableLoop(ctx, s, iterExpr, inFirstVar, inSecondVar, body)
 		} else if isMap {
-			if inSecondVar != "" {
+			if s.CondIn.InThirdVar != nil {
+				inThirdVar := symNameWithUnused(ctx, pkg, s.CondIn.InThirdVar.Sym)
+				destructVars := jsForInMapIndexedDestructure(inFirstVar, inSecondVar, inThirdVar)
+				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr).Dot("entries").Call()), nil, nil).Block(body...)
+			} else if inSecondVar != "" {
 				destructVars := jsForInDestructure(inFirstVar, inSecondVar)
 				loopStmt = jsgen.For(
 					jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr)),
@@ -875,10 +882,17 @@ func (e *CodeEmitter) buildForStmt(ctx *codegen.EmitContext, pkg *ir.PackageCont
 			body = append(body, e.buildStmtAsCode(ctx, pkg, f, stmt))
 		}
 
-		if isIterable {
+		if ctx.Types.IsTypeOfKind(s.CondIn.IterExpr.GetType(), ir.TK_Chan) {
+			e.usesChanRuntime = true
+			loopStmt = buildChanLoop(iterExpr, inFirstVar, body)
+		} else if isIterable {
 			loopStmt = e.buildIterableLoop(ctx, s, iterExpr, inFirstVar, inSecondVar, body)
 		} else if isMap {
-			if inSecondVar != "" {
+			if s.CondIn.InThirdVar != nil {
+				inThirdVar := symNameWithUnused(ctx, pkg, s.CondIn.InThirdVar.Sym)
+				destructVars := jsForInMapIndexedDestructure(inFirstVar, inSecondVar, inThirdVar)
+				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr).Dot("entries").Call()), nil, nil).Block(body...)
+			} else if inSecondVar != "" {
 				destructVars := jsForInDestructure(inFirstVar, inSecondVar)
 				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr)), nil, nil).Block(body...)
 			} else {
@@ -1869,6 +1883,34 @@ func (e *CodeEmitter) emitWiredVarStub(ctx *codegen.EmitContext, pkg *ir.Package
 	sb.WriteString(fmt.Sprintf("  return [__sovaReify(__data.value, %s), __data.state];\n", varDesc))
 	sb.WriteString("}")
 	e.jf.Add(jsgen.Raw(sb.String()))
+}
+
+func jsForInMapIndexedDestructure(key, value, index string) string {
+	hole := func(name string) string {
+		if name == "_" {
+			return ""
+		}
+
+		return name
+	}
+
+	return "[" + hole(index) + ", [" + hole(key) + ", " + hole(value) + "]]"
+}
+
+func buildChanLoop(chanExpr *jsgen.Statement, valueVar string, body []jsgen.Code) *jsgen.Statement {
+	okName := "__sovaChanOk_" + valueVar
+	target := valueVar
+	if valueVar == "_" {
+		okName = "__sovaChanOk"
+		target = ""
+	}
+
+	inner := []jsgen.Code{
+		jsgen.Raw(fmt.Sprintf("const [%s, %s] = await ", target, okName)).Add(chanExpr).Add(jsgen.Raw(".recv()")),
+		jsgen.Raw(fmt.Sprintf("if (!%s) break;", okName)),
+	}
+
+	return jsgen.While(jsgen.Lit(true)).Block(append(inner, body...)...)
 }
 
 func jsForInDestructure(a, b string) string {

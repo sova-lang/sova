@@ -1,0 +1,57 @@
+package langsuite/control on test
+
+func fillChannel(ch: chan<int>, n: int) {
+    for let i = 1, i <= n, i++ {
+        ch.send(i)
+    }
+    ch.close()
+}
+
+func describeAny(x: ?): string {
+    return "any"
+}
+
+test "chan type annotation on local and param" {
+    let ch: chan<int> = chan<int>(4)
+    fillChannel(ch, 3)
+    let v, ok = ch.recv()
+    assert ok
+    assert v == 1
+}
+
+test "wildcard param type" {
+    assert describeAny(1) == "any"
+}
+
+test "for in over channel" {
+    let ch = chan<int>(8)
+    fillChannel(ch, 4)
+    let sum = 0
+    for v in ch {
+        sum = sum + v
+    }
+    assert sum == 10
+}
+
+test "for in over channel from goroutine" {
+    let ch = chan<int>(0)
+    go fillChannel(ch, 3)
+    let count = 0
+    for _ in ch {
+        count = count + 1
+    }
+    assert count == 3
+}
+
+test "for in map with index" {
+    let m = {"a": 1}
+    let lastIndex = -1
+    let lastKey = ""
+    for k, v, i in m {
+        lastIndex = i
+        lastKey = k
+        assert v == 1
+    }
+    assert lastIndex == 0
+    assert lastKey == "a"
+}

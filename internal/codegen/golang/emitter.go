@@ -5902,6 +5902,12 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 						forLoop = jen.For(jen.Id(inFirstVar).Op(",").Id("_").Op(":=").Range().Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)))
 					}
 				}
+			} else if ctx.Types.IsTypeOfKind(s.CondIn.IterExpr.GetType(), ir.TK_Chan) {
+				if inFirstVar == "_" {
+					forLoop = jen.For(jen.Range().Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)))
+				} else {
+					forLoop = jen.For(jen.Id(inFirstVar).Op(":=").Range().Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)))
+				}
 			} else {
 				if inFirstVar == "_" {
 					forLoop = jen.For(jen.Range().Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)))
@@ -5937,6 +5943,11 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 					if inSecondVar != "" && inSecondVar != "_" && !isMap {
 						g.Id(inSecondVar).Op(":=").Id(indexVar)
 						g.Id("_").Op("=").Id(inSecondVar)
+					}
+
+					if inThirdVar != "" && inThirdVar != "_" && isMap {
+						g.Id(inThirdVar).Op(":=").Id(indexVar)
+						g.Id("_").Op("=").Id(inThirdVar)
 					}
 				}
 

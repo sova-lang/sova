@@ -1516,6 +1516,8 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 					firstExpected = iterTy.KeyType
 					secondExpected = iterTy.ValueType
 					thirdExpected = pc.Types.PrimInt()
+				case ir.TK_Chan:
+					firstExpected = iterTy.ElemType
 				case ir.TK_Struct:
 					if nextSym, elem := findIterableNext(pc, iterTy); nextSym != 0 {
 						firstExpected = elem
