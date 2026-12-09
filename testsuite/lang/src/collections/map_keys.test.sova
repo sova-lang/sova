@@ -1,0 +1,29 @@
+package langsuite/collections on test
+
+test "map literal with int keys" {
+    let m = {1: "a", 2: "b"}
+    assert m[1] == "a"
+    assert m[2] == "b"
+}
+
+test "map iteration yields int keys" {
+    let m = {1: "a", 2: "b", 3: "c"}
+    let sum = 0
+    for k, v in m {
+        sum += k
+    }
+    assert sum == 6
+
+    let keySum = 0
+    for k in m {
+        keySum += k * 2
+    }
+    assert keySum == 12
+}
+
+test "map literal with variable and spaced keys" {
+    let key = "x"
+    let m = {key: 5, "with space": 6}
+    assert m["x"] == 5
+    assert m["with space"] == 6
+}

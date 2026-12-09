@@ -1,0 +1,37 @@
+package langsuite/types on test
+
+func intOr(o: option<int>, fallback: int): int {
+    guard o return fallback
+    let v: int = o
+    return v
+}
+
+func stringOr(o: option<string>, fallback: string): string {
+    guard o return fallback
+    let v: string = o
+    return v
+}
+
+func boolOr(o: option<bool>, fallback: bool): bool {
+    guard o return fallback
+    let v: bool = o
+    return v
+}
+
+test "option guard keeps zero" {
+    let zero: option<int> = 0
+    assert intOr(zero, -1) == 0
+    assert intOr(none, -1) == -1
+}
+
+test "option guard keeps empty string" {
+    let empty: option<string> = ""
+    assert stringOr(empty, "fallback") == ""
+    assert stringOr(none, "fallback") == "fallback"
+}
+
+test "option guard keeps false" {
+    let no: option<bool> = false
+    assert boolOr(no, true) == false
+    assert boolOr(none, true) == true
+}

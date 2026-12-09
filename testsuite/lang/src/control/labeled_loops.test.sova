@@ -1,0 +1,42 @@
+package langsuite/control on test
+
+test "continue 2 skips to the outer loop" {
+    let count = 0
+    for i in 0..3 {
+        for j in 0..3 {
+            if j == 1 {
+                continue 2
+            }
+            count += 1
+        }
+    }
+    assert count == 3
+}
+
+test "break 2 leaves both loops" {
+    let count = 0
+    for i in 0..5 {
+        for j in 0..5 {
+            if i == 2 {
+                break 2
+            }
+            count += 1
+        }
+    }
+    assert count == 10
+}
+
+test "break 2 from while inside for" {
+    let count = 0
+    for i in 0..4 {
+        let k = 0
+        while k < 4 {
+            if i == 1 && k == 2 {
+                break 2
+            }
+            count += 1
+            k += 1
+        }
+    }
+    assert count == 6
+}

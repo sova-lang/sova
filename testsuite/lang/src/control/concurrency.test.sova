@@ -1,0 +1,40 @@
+package langsuite/control on test
+
+let topLevelCounter = 1
+topLevelCounter += 4
+for i in 0..3 {
+    topLevelCounter += i
+}
+
+test "top-level statements run before tests" {
+    assert topLevelCounter == 8
+}
+
+test "go with a func literal" {
+    let ch = chan<int>(1)
+    go func() {
+        ch.send(7)
+    }()
+    let v, ok = ch.recv()
+    assert ok
+    assert v == 7
+}
+
+test "select case with a block body" {
+    let ch = chan<int>(1)
+    let out = chan<int>(1)
+    ch.send(41)
+    select {
+        case x = ch.recv() => {
+            let y = x + 1
+            out.send(y)
+        }
+        case out.recv() => {
+            out.send(0)
+        }
+    }
+    let v, ok = out.recv()
+    assert ok
+    assert v == 42
+    out.close()
+}
