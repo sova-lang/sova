@@ -81,3 +81,30 @@ func main() {
 		t.Fatalf("group option authn: false must override the default\n%s", out.goSource)
 	}
 }
+
+func TestWireStateResolvesUnqualified(t *testing.T) {
+	out := compileWireSources(t, map[string]string{
+		"backend.sova": `package app/backend on backend
+
+wire(authn: false) func ping(n: int): int {
+    return n + 1
+}
+
+func main() {
+}
+`,
+		"frontend.sova": `package app/frontend on frontend
+
+import "app/backend"
+
+func main() {
+    let v, st = backend.ping(1)
+    if st == WireState.Ok && st != backend.WireState.Forbidden {
+        println(v)
+    }
+}
+`,
+	})
+
+	requireContains(t, out.jsSource, "output.js", "const WireState = Object.freeze(", "== WireState.Ok", "!= WireState.Forbidden")
+}

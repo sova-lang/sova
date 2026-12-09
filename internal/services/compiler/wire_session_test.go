@@ -14,12 +14,23 @@ type wireOutput struct {
 	jsSource string
 }
 
+func addGlobalsSource(t *testing.T, c *CompilerContext) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "std", "__globals__.sova"))
+	if err != nil {
+		t.Fatalf("read std globals: %v", err)
+	}
+
+	c.AddSource("std/__globals__.sova", string(raw))
+}
+
 func compileWireSources(t *testing.T, files map[string]string) wireOutput {
 	t.Helper()
 	dir := t.TempDir()
 
 	c := New()
 	c.SetBuildConfig("build_config", rawWireTestConfig{src: dir})
+	addGlobalsSource(t, c)
 	for name, src := range files {
 		c.AddSource(name, src)
 	}
@@ -49,6 +60,7 @@ func compileWireSources(t *testing.T, files map[string]string) wireOutput {
 func checkWireSources(t *testing.T, files map[string]string) []diag.Diagnostic {
 	t.Helper()
 	c := New()
+	addGlobalsSource(t, c)
 	for name, src := range files {
 		c.AddSource(name, src)
 	}

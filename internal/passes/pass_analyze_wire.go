@@ -29,6 +29,10 @@ const SessionsSessionTypeCacheKey = "sessions_session_typ"
 
 const ReactiveWireVarsCacheKey = "reactive_wire_vars"
 
+const WireStateEnumCacheKey = "wire_state_enum_typ"
+
+const WireStateSymsCacheKey = "wire_state_syms"
+
 func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	type endpoint struct {
 		method string
@@ -791,6 +795,21 @@ func (p *PassAnalyzeWire) ensureWireState(pc *PassContext) ir.TypID {
 		return cached.(ir.TypID)
 	}
 
+	typ := WireStateEnumType(pc.Types, pc.Cache)
+	pc.Cache[WireStateCacheKey] = typ
+	for _, pkg := range pc.Pkgs {
+		DeclareWireStateSymbol(pkg, pc.Types, pc.Cache)
+	}
+
+	return typ
+}
+
+// WireStateEnumType returns the build-wide WireState enum type, creating it on first use.
+func WireStateEnumType(types *ir.TypeTable, cache map[string]any) ir.TypID {
+	if cached, ok := cache[WireStateEnumCacheKey].(ir.TypID); ok {
+		return cached
+	}
+
 	cases := []ir.EnumCaseInfo{
 		{Name: "Ok", Ordinal: 0, Value: 0},
 		{Name: "Unauthorized", Ordinal: 1, Value: 1},
@@ -799,23 +818,33 @@ func (p *PassAnalyzeWire) ensureWireState(pc *PassContext) ir.TypID {
 		{Name: "Error", Ordinal: 4, Value: 4},
 	}
 
-	typ := pc.Types.EnumOf("", "WireState", cases, nil, true)
-	if enumTy, ok := pc.Types.GetByID(typ); ok {
+	typ := types.EnumOf("", "WireState", cases, nil, true)
+	if enumTy, ok := types.GetByID(typ); ok {
 		enumTy.Enum.Cases = cases
 		enumTy.Enum.IsNumeric = true
 	}
 
-	pc.Cache[WireStateCacheKey] = typ
-	for _, pkg := range pc.Pkgs {
-		if _, exists := pkg.Scopes.LookupOnlyCurrent(pkg.Root, "WireState"); exists {
-			continue
-		}
+	cache[WireStateEnumCacheKey] = typ
+	return typ
+}
 
-		sym := pkg.Syms.NewSymbol(ir.SK_Function, "WireState", pkg.Root, typ, 0)
-		pkg.Scopes.DeclareSymbol(pkg.Root, "WireState", sym, pkg.Syms)
+// DeclareWireStateSymbol declares the WireState enum in the root scope of pkg unless the package already declares that name.
+func DeclareWireStateSymbol(pkg *ir.PackageContext, types *ir.TypeTable, cache map[string]any) {
+	if _, exists := pkg.Scopes.LookupOnlyCurrent(pkg.Root, "WireState"); exists {
+		return
 	}
 
-	return typ
+	typ := WireStateEnumType(types, cache)
+	sym := pkg.Syms.NewSymbol(ir.SK_Function, "WireState", pkg.Root, typ, 0)
+	pkg.Scopes.DeclareSymbol(pkg.Root, "WireState", sym, pkg.Syms)
+
+	syms, _ := cache[WireStateSymsCacheKey].(map[ir.SymID]bool)
+	if syms == nil {
+		syms = map[ir.SymID]bool{}
+		cache[WireStateSymsCacheKey] = syms
+	}
+
+	syms[sym] = true
 }
 
 func (p *PassAnalyzeWire) upgradeWiredSymType(pc *PassContext, pkg *ir.PackageContext, fn *ir.FuncDeclStmt, wireStateTyp ir.TypID) {
