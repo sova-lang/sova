@@ -7,6 +7,7 @@ import (
 	"sort"
 	"sova/internal/diag"
 	"sova/internal/ir"
+	"sova/internal/passes"
 )
 
 type PackageLoader func(c *CompilerContext, path string) error
@@ -127,6 +128,8 @@ func (c *CompilerContext) AddSource(filename, content string) {
 		c.Packages[packageKey] = pkg
 		if packageKey != "std/__globals__" {
 			injectChannelAndErrorBuiltins(c, pkg)
+		} else {
+			passes.DeclareWireStateSymbol(pkg, c.TypeUniverse, c.Cache)
 		}
 	} else {
 		c.Packages[packageKey].Files = append(c.Packages[packageKey].Files, file)

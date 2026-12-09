@@ -123,7 +123,8 @@ genericParams : LT genericParam (',' genericParam)* GT;
 genericParam : ID (':' qualifiedRef ('+' qualifiedRef)*)? ('with' qualifiedRef ('+' qualifiedRef)*)?;
 wireSpec : 'wire' (':' ID)? wireOptions?;
 wireOptions : '(' wireOption (',' wireOption)* ')';
-wireOption : ID ':' expr;
+wireOption : ID ':' (wireRoleSet | expr);
+wireRoleSet : '{' (ID | ANY) ':' expr '}';
 funcParamList : funcParam (',' funcParam)*;
 funcParam : annotation* VARARG? softId typeAnnot ('=' expr)?;
 

@@ -37,6 +37,27 @@ func reactiveWireVarOriginalNameJS(ctx *codegen.EmitContext, sym ir.SymID) strin
 	return ""
 }
 
+func isPlainWireVarJS(ctx *codegen.EmitContext, sym ir.SymID) bool {
+	if ctx == nil || ctx.Cache == nil || sym == 0 {
+		return false
+	}
+
+	vars, ok := ctx.Cache["plain_wire_vars"].(map[ir.SymID]bool)
+	return ok && vars[sym]
+}
+
+func wireVarReadJS(ctx *codegen.EmitContext, sym ir.SymID) *jsgen.Statement {
+	if reactiveWireVarOriginalNameJS(ctx, sym) != "" {
+		return jsgen.Id(symName(ctx, sym)).Dot("value")
+	}
+
+	if isPlainWireVarJS(ctx, sym) {
+		return jsgen.Raw("(await " + symName(ctx, sym) + "())")
+	}
+
+	return nil
+}
+
 func (e *CodeEmitter) buildTypeDescriptorJSLiteral(ctx *codegen.EmitContext, typID ir.TypID) string {
 	if typID == 0 {
 		return `{kind:"any"}`

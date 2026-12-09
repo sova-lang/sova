@@ -156,6 +156,10 @@ func (v *BaseSovaVisitor) VisitWireOption(ctx *WireOptionContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 
+func (v *BaseSovaVisitor) VisitWireRoleSet(ctx *WireRoleSetContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
 func (v *BaseSovaVisitor) VisitFuncParamList(ctx *FuncParamListContext) interface{} {
 	return v.VisitChildren(ctx)
 }

@@ -1622,6 +1622,15 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		orig    string
 		binding string
 		bindKey string
+		json    bool
+	}
+
+	stringify := func(b paramBinding) string {
+		if b.json {
+			return "JSON.stringify(" + b.mangled + ")"
+		}
+
+		return "String(" + b.mangled + ")"
 	}
 
 	var bindings []paramBinding
@@ -1636,11 +1645,17 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 			b = "path"
 		}
 
+		var paramTyp ir.TypID
+		if param.Type != nil {
+			paramTyp = param.Type.Typ
+		}
+
 		bindings = append(bindings, paramBinding{
 			mangled: symNameWithUnused(ctx, pkg, param.Name.Sym),
 			orig:    param.Name.Name,
 			binding: b,
 			bindKey: key,
+			json:    codegen.WireParamNeedsJSON(ctx.Types, paramTyp),
 		})
 	}
 
@@ -1687,7 +1702,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		}
 
 		placeholder := ":" + a
-		repl := "${encodeURIComponent(String(" + binding.mangled + "))}"
+		repl := "${encodeURIComponent(" + stringify(binding) + ")}"
 		rawPath = strings.ReplaceAll(rawPath, placeholder, repl)
 	}
 
@@ -1736,7 +1751,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 	if len(queryBound) > 0 {
 		sb.WriteString("  const __qs = new URLSearchParams();\n")
 		for _, b := range queryBound {
-			sb.WriteString(fmt.Sprintf("  __qs.set(%q, String(%s));\n", b.bindKey, b.mangled))
+			sb.WriteString(fmt.Sprintf("  __qs.set(%q, %s);\n", b.bindKey, stringify(b)))
 		}
 
 		sb.WriteString("  const __qsStr = __qs.toString();\n")
@@ -1745,7 +1760,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 
 	sb.WriteString("  const __headers = {};\n")
 	for _, b := range headerBound {
-		sb.WriteString(fmt.Sprintf("  __headers[%q] = String(%s);\n", b.bindKey, b.mangled))
+		sb.WriteString(fmt.Sprintf("  __headers[%q] = %s;\n", b.bindKey, stringify(b)))
 	}
 
 	typedKind := stubTypedResponseKind(ctx, s)
@@ -1908,14 +1923,28 @@ func (e *CodeEmitter) emitWiredVarStub(ctx *codegen.EmitContext, pkg *ir.Package
 		sb.WriteString(fmt.Sprintf("// Wired var %s %s -> %s\n", method, rawPath, orig))
 	}
 
+	cacheName := funcName + "__cache"
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("let %s = null;\n", cacheName))
+	}
+
 	sb.WriteString(fmt.Sprintf("async function %s() {\n", funcName))
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("  if (%s !== null) return %s.value;\n", cacheName, cacheName))
+	}
+
 	sb.WriteString("  const __base = (typeof process !== 'undefined' && process.env && process.env.WIRE_BACKEND) || window.WIRE_BACKEND || window.location.origin || '';\n")
 	sb.WriteString(fmt.Sprintf("  const __url = __base + `%s`;\n", rawPath))
 	sb.WriteString(fmt.Sprintf("  const __opts = { method: %q, credentials: 'include', headers: {} };\n", method))
 	sb.WriteString(fmt.Sprintf("  const __res = await __sovaWireCall({ fnName: %q, method: %q, url: __url, opts: __opts });\n", orig, method))
-	sb.WriteString(fmt.Sprintf("  if (!__res.ok) { return [__sovaReify(null, %s), __res.status === 401 ? 1 : __res.status === 403 ? 2 : __res.status === 404 ? 3 : 4]; }\n", varDesc))
+	sb.WriteString(fmt.Sprintf("  if (!__res.ok) { return __sovaReify(null, %s); }\n", varDesc))
 	sb.WriteString("  const __data = await __res.json();\n")
-	sb.WriteString(fmt.Sprintf("  return [__sovaReify(__data.value, %s), __data.state];\n", varDesc))
+	sb.WriteString(fmt.Sprintf("  const __value = __sovaReify(__data.value, %s);\n", varDesc))
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("  %s = { value: __value };\n", cacheName))
+	}
+
+	sb.WriteString("  return __value;\n")
 	sb.WriteString("}")
 	e.jf.Add(jsgen.Raw(sb.String()))
 }

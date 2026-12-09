@@ -31,6 +31,7 @@ func (p *PassFoldAnnotations) walkStmt(pc *PassContext, st ir.Stmt) {
 	switch s := st.(type) {
 	case *ir.FuncDeclStmt:
 		p.foldList(pc, s.Annotations)
+		p.foldParams(pc, s.Params)
 	case *ir.VarDeclStmt:
 		p.foldList(pc, s.Annotations)
 	case *ir.TypeDeclStmt:
@@ -51,6 +52,29 @@ func (p *PassFoldAnnotations) walkStmt(pc *PassContext, st ir.Stmt) {
 			p.foldList(pc, c.Annotations)
 		}
 	}
+}
+
+func (p *PassFoldAnnotations) foldParams(pc *PassContext, params []*ir.FuncParam) {
+	for _, param := range params {
+		if param == nil {
+			continue
+		}
+
+		for i := range param.Annotations {
+			if isWireBindingAnnotation(param.Annotations[i].Name.Name) {
+				p.foldList(pc, param.Annotations[i:i+1])
+			}
+		}
+	}
+}
+
+func isWireBindingAnnotation(name string) bool {
+	switch name {
+	case "query", "path", "header", "cookie", "body":
+		return true
+	}
+
+	return false
 }
 
 func (p *PassFoldAnnotations) foldList(pc *PassContext, annos []ir.Annotation) {

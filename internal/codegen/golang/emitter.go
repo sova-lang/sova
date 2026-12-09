@@ -34,6 +34,7 @@ type CodeEmitter struct {
 	currentTypeDecl *ir.TypeDeclStmt
 	typeDecls       map[ir.TypID]*ir.TypeDeclStmt
 	wiredFuncs      []*ir.FuncDeclStmt
+	backendWires    map[ir.SymID]*ir.FuncDeclStmt
 	wiredVars       []*ir.VarDeclStmt
 	composableDepth int
 	externImports   map[string]string
@@ -47,10 +48,22 @@ func (e *CodeEmitter) Init(ctx *codegen.EmitContext) error {
 	e.typeDecls = map[ir.TypID]*ir.TypeDeclStmt{}
 
 	e.externImports = map[string]string{}
+	e.backendWires = map[ir.SymID]*ir.FuncDeclStmt{}
 
 	for _, pkg := range ctx.Pkgs {
 		for _, file := range pkg.Files {
 			for _, st := range file.Hir.Statements {
+				if fn, ok := st.(*ir.FuncDeclStmt); ok && fn.IsWired && fn.Name.Sym != 0 {
+					side := file.Hir.Side.Kind
+					if fn.Side != nil {
+						side = fn.Side.Kind
+					}
+
+					if side != ir.SideFrontend {
+						e.backendWires[fn.Name.Sym] = fn
+					}
+				}
+
 				if td, ok := st.(*ir.TypeDeclStmt); ok && td.Name.Sym != 0 {
 					if sym, ok := pkg.Syms.GetByID(td.Name.Sym); ok && sym.Typ != 0 {
 						e.typeDecls[sym.Typ] = td
@@ -906,7 +919,11 @@ func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext
 	case *ir.StringTemplateExpr:
 		return e.buildStringTemplateExpr(ctx, pkg, f, x)
 	case *ir.SessionExpr:
-		return jen.Id("__session")
+		if e.hasSessionParam() {
+			return jen.Id("__session")
+		}
+
+		return jen.Id("__sovaCurrentSessionOrEmpty").Call()
 	case *ir.ComposableCallExpr:
 		return e.buildComposableCall(ctx, pkg, f, x)
 	case *ir.ChanInitExpr:
@@ -1425,6 +1442,10 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 		}
 	}
 
+	if wired := e.backendWireCallee(x.Callee); wired != nil {
+		return e.buildBackendWireCall(ctx, wired, callee, args)
+	}
+
 	call := callee.Call(args...)
 	if funcTypeDef != nil && typeContainsTypeParam(ctx.Types, funcTypeDef.Func.ReturnType) {
 		if conv := convertErasedGenericReturn(ctx, pkg, funcTypeDef.Func.ReturnType, x.GetType(), call); conv != nil {
@@ -1433,6 +1454,46 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 	}
 
 	return call
+}
+
+func (e *CodeEmitter) backendWireCallee(callee ir.Expr) *ir.FuncDeclStmt {
+	var sym ir.SymID
+	switch c := callee.(type) {
+	case *ir.VarRef:
+		sym = c.Ref.Sym
+	case *ir.FieldAccessExpr:
+		if len(c.Fields) == 1 {
+			sym = c.ResolvedSym
+		}
+	}
+
+	if sym == 0 {
+		return nil
+	}
+
+	return e.backendWires[sym]
+}
+
+func (e *CodeEmitter) buildBackendWireCall(ctx *codegen.EmitContext, fn *ir.FuncDeclStmt, callee *jen.Statement, args []jen.Code) *jen.Statement {
+	callArgs := args
+	if funcTakesSessionParam(fn) {
+		session := jen.Id("__sovaCurrentSessionOrEmpty").Call()
+		if e.hasSessionParam() {
+			session = jen.Id("__session")
+		}
+
+		callArgs = append([]jen.Code{session}, args...)
+	}
+
+	call := callee.Call(callArgs...)
+	if fn.ReturnType != nil && fn.ReturnType.Typ != 0 && fn.ReturnType.Typ != ctx.Types.TypNone() {
+		return jen.Index().Any().Values(call, jen.Id("WireStateOk"))
+	}
+
+	return jen.Func().Params().Index().Any().Block(
+		call,
+		jen.Return(jen.Index().Any().Values(jen.Nil(), jen.Id("WireStateOk"))),
+	).Call()
 }
 
 func convertErasedGenericReturn(ctx *codegen.EmitContext, pkg *ir.PackageContext, erased, concrete ir.TypID, expr *jen.Statement) *jen.Statement {
@@ -3048,7 +3109,7 @@ func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Gro
 		emitSessionsFreeFuncs(ctx, block)
 		emitTestHarness(ctx, block)
 	} else {
-		emitLegacyCookieHelpers(block)
+		emitStatelessCookieHelpers(ctx, block)
 	}
 }
 
@@ -3258,6 +3319,13 @@ func emitSessionsFreeFuncs(ctx *codegen.EmitContext, block *jen.Group) {
 		jen.If(jen.Op("!").Id("ok")).Block(jen.Return(jen.Nil())),
 		jen.List(jen.Id("s"), jen.Id("_")).Op(":=").Id("v").Assert(jen.Op("*").Id("fn____Session")),
 		jen.Return(jen.Id("s")),
+	))
+
+	block.Add(jen.Func().Id("__sovaCurrentSessionOrEmpty").Params().Op("*").Id("fn____Session").Block(
+		jen.If(jen.Id("s").Op(":=").Id("__sovaCurrentSession").Call(), jen.Id("s").Op("!=").Nil()).Block(
+			jen.Return(jen.Id("s")),
+		),
+		jen.Return(jen.Op("&").Id("fn____Session").Values()),
 	))
 
 	block.Add(jen.Func().Id("__sovaPushWireVar").Params(jen.Id("name").String(), jen.Id("value").Any()).Block(
@@ -3531,17 +3599,36 @@ func emitSessionStructAndMethods(block *jen.Group) {
 	))
 }
 
-func emitLegacyCookieHelpers(block *jen.Group) {
+func emitStatelessCookieHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+	emitSessionSecretHelpers(ctx, block)
+
 	block.Add(jen.Func().Id("__sovaTestBypassAuth").Params().Bool().Block(jen.Return(jen.False())))
 	block.Add(jen.Func().Id("__sovaFireOnRoomJoin").Params(jen.Id("s").Op("*").Id("fn____Session"), jen.Id("room").String()).Block())
 	block.Add(jen.Func().Id("__sovaFireOnRoomLeave").Params(jen.Id("s").Op("*").Id("fn____Session"), jen.Id("room").String()).Block())
+
+	block.Add(jen.Func().Id("__sovaSignSessionPayload").Params(jen.Id("payload").String()).String().Block(
+		jen.Id("mac").Op(":=").Qual("crypto/hmac", "New").Call(jen.Qual("crypto/sha256", "New"), jen.Id("__sovaSessionSecret").Call()),
+		jen.Id("mac").Dot("Write").Call(jen.Index().Byte().Parens(jen.Id("payload"))),
+		jen.Return(jen.Qual("encoding/base64", "RawURLEncoding").Dot("EncodeToString").Call(jen.Id("mac").Dot("Sum").Call(jen.Nil()))),
+	))
+
 	block.Add(jen.Func().Id("__sovaLoadSession").Params(jen.Id("r").Op("*").Qual("net/http", "Request")).Op("*").Id("fn____Session").Block(
 		jen.List(jen.Id("c"), jen.Id("err")).Op(":=").Id("r").Dot("Cookie").Call(jen.Lit("sova_session")),
 		jen.If(jen.Id("err").Op("!=").Nil()).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
-		jen.List(jen.Id("raw"), jen.Id("derr")).Op(":=").Qual("encoding/base64", "StdEncoding").Dot("DecodeString").Call(jen.Id("c").Dot("Value")),
+		jen.Id("dot").Op(":=").Qual("strings", "LastIndexByte").Call(jen.Id("c").Dot("Value"), jen.LitRune('.')),
+		jen.If(jen.Id("dot").Op("<=").Lit(0)).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
+		jen.Id("payload").Op(":=").Id("c").Dot("Value").Index(jen.Empty(), jen.Id("dot")),
+		jen.List(jen.Id("sig"), jen.Id("serr")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("c").Dot("Value").Index(jen.Id("dot").Op("+").Lit(1), jen.Empty())),
+		jen.List(jen.Id("expected"), jen.Id("_")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("__sovaSignSessionPayload").Call(jen.Id("payload"))),
+		jen.If(jen.Id("serr").Op("!=").Nil().Op("||").Op("!").Qual("crypto/hmac", "Equal").Call(jen.Id("sig"), jen.Id("expected"))).Block(
+			jen.Return(jen.Op("&").Id("fn____Session").Values()),
+		),
+		jen.List(jen.Id("raw"), jen.Id("derr")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("payload")),
 		jen.If(jen.Id("derr").Op("!=").Nil()).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
 		jen.Var().Id("s").Id("fn____Session"),
-		jen.Id("_").Op("=").Qual("encoding/json", "Unmarshal").Call(jen.Id("raw"), jen.Op("&").Id("s")),
+		jen.If(jen.Qual("encoding/json", "Unmarshal").Call(jen.Id("raw"), jen.Op("&").Id("s")).Op("!=").Nil()).Block(
+			jen.Return(jen.Op("&").Id("fn____Session").Values()),
+		),
 		jen.Return(jen.Op("&").Id("s")),
 	))
 
@@ -3550,9 +3637,10 @@ func emitLegacyCookieHelpers(block *jen.Group) {
 		jen.Id("s").Op("*").Id("fn____Session"),
 	).Block(
 		jen.List(jen.Id("raw"), jen.Id("_")).Op(":=").Qual("encoding/json", "Marshal").Call(jen.Id("s")),
+		jen.Id("payload").Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("EncodeToString").Call(jen.Id("raw")),
 		jen.Qual("net/http", "SetCookie").Call(jen.Id("w"), jen.Op("&").Qual("net/http", "Cookie").Values(jen.Dict{
 			jen.Id("Name"):     jen.Lit("sova_session"),
-			jen.Id("Value"):    jen.Qual("encoding/base64", "StdEncoding").Dot("EncodeToString").Call(jen.Id("raw")),
+			jen.Id("Value"):    jen.Id("payload").Op("+").Lit(".").Op("+").Id("__sovaSignSessionPayload").Call(jen.Id("payload")),
 			jen.Id("Path"):     jen.Lit("/"),
 			jen.Id("HttpOnly"): jen.True(),
 			jen.Id("SameSite"): jen.Qual("net/http", "SameSiteLaxMode"),
@@ -3560,15 +3648,8 @@ func emitLegacyCookieHelpers(block *jen.Group) {
 	))
 }
 
-func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+func emitSessionSecretHelpers(ctx *codegen.EmitContext, block *jen.Group) {
 	manifestSecret := manifestSessionSecret(ctx)
-
-	block.Add(jen.Var().Id("__sovaSessionRegistry").Op("=").Struct(
-		jen.Id("mu").Qual("sync", "RWMutex"),
-		jen.Id("m").Map(jen.String()).Op("*").Id("fn____Session"),
-	).Values(jen.Dict{
-		jen.Id("m"): jen.Map(jen.String()).Op("*").Id("fn____Session").Values(),
-	}))
 
 	block.Add(jen.Var().Id("__sovaSessionSecretCache").Index().Byte())
 
@@ -3588,6 +3669,17 @@ func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
 		jen.Id("__sovaSessionSecretCache").Op("=").Index().Byte().Parens(jen.Lit("sova-dev-session-secret-DO-NOT-USE-IN-PRODUCTION")),
 		jen.Return(jen.Id("__sovaSessionSecretCache")),
 	))
+}
+
+func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+	emitSessionSecretHelpers(ctx, block)
+
+	block.Add(jen.Var().Id("__sovaSessionRegistry").Op("=").Struct(
+		jen.Id("mu").Qual("sync", "RWMutex"),
+		jen.Id("m").Map(jen.String()).Op("*").Id("fn____Session"),
+	).Values(jen.Dict{
+		jen.Id("m"): jen.Map(jen.String()).Op("*").Id("fn____Session").Values(),
+	}))
 
 	block.Add(jen.Func().Id("__sovaSignSessionId").Params(jen.Id("id").String()).String().Block(
 		jen.Id("mac").Op(":=").Qual("crypto/hmac", "New").Call(jen.Qual("crypto/sha256", "New"), jen.Id("__sovaSessionSecret").Call()),
@@ -4333,14 +4425,12 @@ func (e *CodeEmitter) emitWiredVarGetter(ctx *codegen.EmitContext, pkg *ir.Packa
 	}
 
 	innerType := typeToGoWithContext(ctx, pkg, ctx.Types, innerTyp)
-	if reactiveWireVarOriginalName(ctx, target.Name.Sym) != "" {
-		block.Add(jen.Var().Id(name).Add(innerType).Op("=").Add(e.buildExpr(ctx, pkg, f, vd.Init)))
+	if ir.IsNilExpr(vd.Init) {
+		block.Add(jen.Var().Id(name).Add(innerType))
 		return
 	}
 
-	block.Add(jen.Func().Id(name).Params().Add(innerType).BlockFunc(func(g *jen.Group) {
-		g.Return(e.buildExpr(ctx, pkg, f, vd.Init))
-	}))
+	block.Add(jen.Var().Id(name).Add(innerType).Op("=").Add(e.buildExpr(ctx, pkg, f, vd.Init)))
 }
 
 func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, vd *ir.VarDeclStmt) {
@@ -4378,9 +4468,8 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			)
 		}
 
-		for _, role := range vd.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(vd.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json")),
 				jen.Id("w").Dot("WriteHeader").Call(jen.Qual("net/http", "StatusForbidden")),
 				jen.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{
@@ -4391,14 +4480,7 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			)
 		}
 
-		var valueExpr *jen.Statement
-		if reactiveWireVarOriginalName(ctx, target.Name.Sym) != "" {
-			valueExpr = jen.Id(getterName)
-		} else {
-			valueExpr = jen.Id(getterName).Call()
-		}
-
-		g.Id("__val").Op(":=").Add(valueExpr)
+		g.Id("__val").Op(":=").Id(getterName)
 		g.Id("__sovaSaveSession").Call(jen.Id("w"), jen.Id("__session"))
 		g.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json"))
 		g.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{
@@ -4406,6 +4488,30 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			jen.Lit("state"): jen.Int64().Call(jen.Id("WireStateOk")),
 		}))
 	}))
+}
+
+func wireForbiddenCondition(spec *ir.WireSpec) *jen.Statement {
+	if spec == nil || len(spec.RequiredRoles) == 0 {
+		return nil
+	}
+
+	join := "||"
+	if !spec.RequireAllOf {
+		join = "&&"
+	}
+
+	var cond *jen.Statement
+	for _, role := range spec.RequiredRoles {
+		missing := jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(role))
+		if cond == nil {
+			cond = missing
+			continue
+		}
+
+		cond = cond.Op(join).Add(missing)
+	}
+
+	return cond
 }
 
 func resolveWireMaxBody(spec *ir.WireSpec) int64 {
@@ -4521,9 +4627,8 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 			)
 		}
 
-		for _, role := range fn.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(fn.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json")),
 				jen.Id("w").Dot("WriteHeader").Call(jen.Qual("net/http", "StatusForbidden")),
 				jen.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{
@@ -4593,11 +4698,11 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 
 			switch binding {
 			case "path":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("PathValue").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("PathValue").Call(jen.Lit(bindKey))))
 			case "query":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("URL").Dot("Query").Call().Dot("Get").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("URL").Dot("Query").Call().Dot("Get").Call(jen.Lit(bindKey))))
 			case "header":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(bindKey))))
 			case "cookie":
 				cookieRaw := paramName + "__cookie"
 				g.List(jen.Id(cookieRaw), jen.Id("_")).Op(":=").Id("r").Dot("Cookie").Call(jen.Lit(bindKey))
@@ -4605,7 +4710,7 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 				g.If(jen.Id(cookieRaw).Op("!=").Nil()).Block(
 					jen.Id(paramName + "__val").Op("=").Id(cookieRaw).Dot("Value"),
 				)
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id(paramName+"__val")))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id(paramName+"__val")))
 			case "body":
 				g.Var().Id(paramName).Add(typeToGoWithContext(ctx, pkg, ctx.Types, paramTypeID))
 				g.If(jen.Id("raw").Op(",").Id("ok").Op(":=").Id("__body").Index(jen.Lit(bindKey)).Op(";").Id("ok")).Block(
@@ -4774,9 +4879,8 @@ func (e *CodeEmitter) emitWiredWSAdapter(ctx *codegen.EmitContext, pkg *ir.Packa
 			)
 		}
 
-		for _, role := range fn.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(fn.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Return(jen.Nil(), jen.Id("WireStateForbidden")),
 			)
 		}
@@ -4817,9 +4921,21 @@ func (e *CodeEmitter) emitWiredWSAdapter(ctx *codegen.EmitContext, pkg *ir.Packa
 	}))
 }
 
-func decodeStringToGo(tt *ir.TypeTable, typID ir.TypID, expr *jen.Statement) *jen.Statement {
+func decodeStringToGo(ctx *codegen.EmitContext, pkg *ir.PackageContext, typID ir.TypID, expr *jen.Statement) *jen.Statement {
+	tt := ctx.Types
 	if typID == 0 {
 		return expr
+	}
+
+	if codegen.WireParamNeedsJSON(tt, typID) {
+		goType := typeToGoWithContext(ctx, pkg, tt, typID)
+		return jen.Func().Params().Add(goType).BlockFunc(func(g *jen.Group) {
+			g.Var().Id("v").Add(typeToGoWithContext(ctx, pkg, tt, typID))
+			g.If(jen.Id("raw").Op(":=").Add(expr).Op(";").Id("raw").Op("!=").Lit("")).Block(
+				jen.Id("_").Op("=").Qual("encoding/json", "Unmarshal").Call(jen.Index().Byte().Parens(jen.Id("raw")), jen.Op("&").Id("v")),
+			)
+			g.Return(jen.Id("v"))
+		}).Call()
 	}
 
 	ty, ok := tt.GetByID(typID)
@@ -5163,6 +5279,14 @@ func (e *CodeEmitter) emitVarDeclStmt(ctx *codegen.EmitContext, pkg *ir.PackageC
 	})
 }
 
+func (e *CodeEmitter) hasSessionParam() bool {
+	return e.currentFunc != nil && funcTakesSessionParam(e.currentFunc)
+}
+
+func funcTakesSessionParam(s *ir.FuncDeclStmt) bool {
+	return s.IsWired && (!isRawWire(s) || rawWireUsesSession(s))
+}
+
 func (e *CodeEmitter) emitFuncDeclStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, s *ir.FuncDeclStmt) {
 	if hasBuiltinAnnotation(s.Annotations) {
 		return
@@ -5194,7 +5318,7 @@ func (e *CodeEmitter) emitFuncDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 		}
 
 		params := make([]jen.Code, 0, len(s.Params)+1)
-		if s.IsWired && (!isRawWire(s) || rawWireUsesSession(s)) {
+		if funcTakesSessionParam(s) {
 			params = append(params, jen.Id("__session").Op("*").Id("fn____Session"))
 		}
 

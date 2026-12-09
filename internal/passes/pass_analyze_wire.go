@@ -29,6 +29,12 @@ const SessionsSessionTypeCacheKey = "sessions_session_typ"
 
 const ReactiveWireVarsCacheKey = "reactive_wire_vars"
 
+const PlainWireVarsCacheKey = "plain_wire_vars"
+
+const WireStateEnumCacheKey = "wire_state_enum_typ"
+
+const WireStateSymsCacheKey = "wire_state_syms"
+
 func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	type endpoint struct {
 		method string
@@ -38,30 +44,33 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	seen := map[endpoint]string{}
 
 	rulesets := map[string]map[string]ir.WireOptValue{}
+	options := newWireOptionValidator(pc)
 
 	for _, pkg := range pc.Pkgs {
 		for _, f := range pkg.Files {
 			for _, st := range f.Hir.Statements {
 				if rs, ok := st.(*ir.WireRulesetStmt); ok {
 					rulesets[rs.Name] = rs.Options
+					options.validate(rs.Options)
 				}
 			}
 		}
 	}
 
-	resolveRuleset := func(spec *ir.WireSpec, span diag.TextSpan) {
-		if spec == nil || spec.Ruleset == "" {
-			return
-		}
-
-		opts, ok := rulesets[spec.Ruleset]
+	reportedGroupRulesets := map[string]bool{}
+	fillFromRuleset := func(spec *ir.WireSpec, name string, span diag.TextSpan, fromGroup bool) {
+		opts, ok := rulesets[name]
 		if !ok {
-			pc.Diag.Report(diag.ErrUnknownWireRuleset, span, spec.Ruleset)
-			return
-		}
+			if fromGroup {
+				if reportedGroupRulesets[name] {
+					return
+				}
 
-		if spec.Options == nil {
-			spec.Options = map[string]ir.WireOptValue{}
+				reportedGroupRulesets[name] = true
+			}
+
+			pc.Diag.Report(diag.ErrUnknownWireRuleset, span, name)
+			return
 		}
 
 		for k, v := range opts {
@@ -71,11 +80,32 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 		}
 	}
 
+	resolveRuleset := func(spec *ir.WireSpec, span diag.TextSpan) {
+		if spec == nil {
+			return
+		}
+
+		if spec.Options == nil {
+			spec.Options = map[string]ir.WireOptValue{}
+		}
+
+		options.validate(spec.Options)
+		if spec.Ruleset != "" {
+			fillFromRuleset(spec, spec.Ruleset, span, false)
+		}
+
+		for _, name := range spec.GroupRulesets {
+			fillFromRuleset(spec, name, span, true)
+		}
+	}
+
 	var wireStateTyp ir.TypID
 	hasWired := false
 	needsManager := false
 	var frontendWires []*ir.FuncDeclStmt
 	var reactiveWireVars []*ir.VarDeclStmt
+	plainWireVars := map[ir.SymID]bool{}
+	backendWireSyms := map[ir.SymID]bool{}
 	sessionsFreeFuncNames := map[string]bool{
 		"all": true, "byId": true, "firstByUser": true, "allByUser": true,
 		"current": true, "broadcast": true,
@@ -109,6 +139,8 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 					if effSide == ir.SideFrontend {
 						needsManager = true
 						frontendWires = append(frontendWires, fn)
+					} else if fn.Name.Sym != 0 {
+						backendWireSyms[fn.Name.Sym] = true
 					}
 
 					p.resolveWireTransport(pc, fn, effSide)
@@ -173,15 +205,9 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 					}
 
 					if len(vd.Targets) > 0 && vd.Targets[0].Name != nil && vd.Targets[0].TypeAnn != nil && vd.Targets[0].TypeAnn.Typ != 0 {
-						if isReactive {
-							pkg.Syms.SetType(vd.Targets[0].Name.Sym, vd.Targets[0].TypeAnn.Typ)
-						} else {
-							tupleTyp := pc.Types.TupleOf(
-								ir.TupleField{Name: "value", Type: vd.Targets[0].TypeAnn.Typ},
-								ir.TupleField{Name: "state", Type: wireStateTyp},
-							)
-							funcTyp := pc.Types.AsyncFuncOf(nil, tupleTyp)
-							pkg.Syms.SetType(vd.Targets[0].Name.Sym, funcTyp)
+						pkg.Syms.SetType(vd.Targets[0].Name.Sym, vd.Targets[0].TypeAnn.Typ)
+						if !isReactive {
+							plainWireVars[vd.Targets[0].Name.Sym] = true
 						}
 					} else if len(vd.Targets) > 0 && vd.Targets[0].Name != nil {
 						pc.Diag.Report(diag.ErrWireVarNeedsType, vd.Targets[0].Name.Span, vd.Targets[0].Name.Name)
@@ -189,6 +215,10 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 				}
 			}
 		}
+	}
+
+	if !needsManager && p.usesSessionOutsideWiredBodies(pc, backendWireSyms) {
+		needsManager = true
 	}
 
 	if !needsManager {
@@ -235,9 +265,60 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	pc.Cache[NeedsSessionManagerCacheKey] = needsManager
 	pc.Cache[FrontendWireFuncsCacheKey] = frontendWires
 	pc.Cache[ReactiveWireVarsCacheKey] = reactiveWireVars
+	pc.Cache[PlainWireVarsCacheKey] = plainWireVars
 	p.attachFrontendWireMethods(pc, frontendWires)
 	p.checkOffSessionCalls(pc, frontendWires)
 	return nil
+}
+
+func wireCalleeSym(callee ir.Expr) ir.SymID {
+	switch c := callee.(type) {
+	case *ir.VarRef:
+		return c.Ref.Sym
+	case *ir.FieldAccessExpr:
+		if len(c.Fields) == 1 {
+			return c.ResolvedSym
+		}
+	}
+
+	return 0
+}
+
+func (p *PassAnalyzeWire) usesSessionOutsideWiredBodies(pc *PassContext, backendWireSyms map[ir.SymID]bool) bool {
+	found := false
+	for _, pkg := range pc.Pkgs {
+		for _, f := range pkg.Files {
+			if f.Hir == nil || (f.Hir.Side.Kind != ir.SideBackend && f.Hir.Side.Kind != ir.SideShared) {
+				continue
+			}
+
+			ir.WalkStmts(f.Hir.Statements, func(n ir.Node) ir.WalkAction {
+				switch x := n.(type) {
+				case *ir.FuncDeclStmt:
+					if x.IsWired {
+						return ir.WalkSkip
+					}
+
+				case *ir.SessionExpr:
+					found = true
+					return ir.WalkStop
+				case *ir.FuncCallExpr:
+					if sym := wireCalleeSym(x.Callee); sym != 0 && backendWireSyms[sym] {
+						found = true
+						return ir.WalkStop
+					}
+				}
+
+				return ir.WalkContinue
+			})
+
+			if found {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func (p *PassAnalyzeWire) stmtReferencesSessionsAPI(s ir.Stmt, aliases map[ir.SymID]bool, names map[string]bool) bool {
@@ -769,6 +850,21 @@ func (p *PassAnalyzeWire) ensureWireState(pc *PassContext) ir.TypID {
 		return cached.(ir.TypID)
 	}
 
+	typ := WireStateEnumType(pc.Types, pc.Cache)
+	pc.Cache[WireStateCacheKey] = typ
+	for _, pkg := range pc.Pkgs {
+		DeclareWireStateSymbol(pkg, pc.Types, pc.Cache)
+	}
+
+	return typ
+}
+
+// WireStateEnumType returns the build-wide WireState enum type, creating it on first use.
+func WireStateEnumType(types *ir.TypeTable, cache map[string]any) ir.TypID {
+	if cached, ok := cache[WireStateEnumCacheKey].(ir.TypID); ok {
+		return cached
+	}
+
 	cases := []ir.EnumCaseInfo{
 		{Name: "Ok", Ordinal: 0, Value: 0},
 		{Name: "Unauthorized", Ordinal: 1, Value: 1},
@@ -777,23 +873,33 @@ func (p *PassAnalyzeWire) ensureWireState(pc *PassContext) ir.TypID {
 		{Name: "Error", Ordinal: 4, Value: 4},
 	}
 
-	typ := pc.Types.EnumOf("", "WireState", cases, nil, true)
-	if enumTy, ok := pc.Types.GetByID(typ); ok {
+	typ := types.EnumOf("", "WireState", cases, nil, true)
+	if enumTy, ok := types.GetByID(typ); ok {
 		enumTy.Enum.Cases = cases
 		enumTy.Enum.IsNumeric = true
 	}
 
-	pc.Cache[WireStateCacheKey] = typ
-	for _, pkg := range pc.Pkgs {
-		if _, exists := pkg.Scopes.LookupOnlyCurrent(pkg.Root, "WireState"); exists {
-			continue
-		}
+	cache[WireStateEnumCacheKey] = typ
+	return typ
+}
 
-		sym := pkg.Syms.NewSymbol(ir.SK_Function, "WireState", pkg.Root, typ, 0)
-		pkg.Scopes.DeclareSymbol(pkg.Root, "WireState", sym, pkg.Syms)
+// DeclareWireStateSymbol declares the WireState enum in the root scope of pkg unless the package already declares that name.
+func DeclareWireStateSymbol(pkg *ir.PackageContext, types *ir.TypeTable, cache map[string]any) {
+	if _, exists := pkg.Scopes.LookupOnlyCurrent(pkg.Root, "WireState"); exists {
+		return
 	}
 
-	return typ
+	typ := WireStateEnumType(types, cache)
+	sym := pkg.Syms.NewSymbol(ir.SK_Function, "WireState", pkg.Root, typ, 0)
+	pkg.Scopes.DeclareSymbol(pkg.Root, "WireState", sym, pkg.Syms)
+
+	syms, _ := cache[WireStateSymsCacheKey].(map[ir.SymID]bool)
+	if syms == nil {
+		syms = map[ir.SymID]bool{}
+		cache[WireStateSymsCacheKey] = syms
+	}
+
+	syms[sym] = true
 }
 
 func (p *PassAnalyzeWire) upgradeWiredSymType(pc *PassContext, pkg *ir.PackageContext, fn *ir.FuncDeclStmt, wireStateTyp ir.TypID) {
@@ -830,9 +936,7 @@ func (p *PassAnalyzeWire) deriveRoute(pc *PassContext, pkg *ir.PackageContext, f
 		fn.Wire.RequireAuthN = v.Bool
 	}
 
-	if v, ok := fn.Wire.Options["authz"]; ok && v.Kind == ir.WireOptStringArray {
-		fn.Wire.RequiredRoles = v.Strs
-	}
+	fn.Wire.RequiredRoles, fn.Wire.RequireAllOf = requiredRoles(fn.Wire.Options)
 
 	overrideMethod := ""
 	overridePath := ""
@@ -861,7 +965,7 @@ func (p *PassAnalyzeWire) deriveRoute(pc *PassContext, pkg *ir.PackageContext, f
 		resourceKebab = pluralize(resourceKebab)
 	}
 
-	p.bindParamAnnotations(pc, fn)
+	p.bindParamAnnotations(pc, pkg, fn)
 
 	var pathArgs []string
 	for _, param := range fn.Params {
@@ -924,9 +1028,7 @@ func (p *PassAnalyzeWire) deriveVarRoute(pkg *ir.PackageContext, vd *ir.VarDeclS
 		vd.Wire.RequireAuthN = v.Bool
 	}
 
-	if v, ok := vd.Wire.Options["authz"]; ok && v.Kind == ir.WireOptStringArray {
-		vd.Wire.RequiredRoles = v.Strs
-	}
+	vd.Wire.RequiredRoles, vd.Wire.RequireAllOf = requiredRoles(vd.Wire.Options)
 
 	overrideMethod := "GET"
 	if m, ok := vd.Wire.Options["method"]; ok && m.Kind == ir.WireOptString {
@@ -955,6 +1057,22 @@ func (p *PassAnalyzeWire) deriveVarRoute(pkg *ir.PackageContext, vd *ir.VarDeclS
 
 	parts = append(parts, resourceKebab)
 	vd.Wire.Path = strings.Join(parts, "/")
+}
+
+func requiredRoles(options map[string]ir.WireOptValue) ([]string, bool) {
+	v, ok := options["authz"]
+	if !ok {
+		return nil, false
+	}
+
+	switch v.Kind {
+	case ir.WireOptStringArray:
+		return v.Strs, false
+	case ir.WireOptRoleSet:
+		return v.Strs, v.AllOf
+	}
+
+	return nil, false
 }
 
 func classifyVerb(name string) (string, int, bool) {
@@ -1039,9 +1157,12 @@ func paramBindName(p *ir.FuncParam) string {
 	return p.Name.Name
 }
 
-func (p *PassAnalyzeWire) bindParamAnnotations(pc *PassContext, fn *ir.FuncDeclStmt) {
+func (p *PassAnalyzeWire) bindParamAnnotations(pc *PassContext, pkg *ir.PackageContext, fn *ir.FuncDeclStmt) {
+	pkgCtx := *pc
+	pkgCtx.Pkg = pkg
 	for _, param := range fn.Params {
-		for _, anno := range param.Annotations {
+		for i := range param.Annotations {
+			anno := &param.Annotations[i]
 			binding := ""
 			switch anno.Name.Name {
 			case "query":
@@ -1064,8 +1185,12 @@ func (p *PassAnalyzeWire) bindParamAnnotations(pc *PassContext, fn *ir.FuncDeclS
 			}
 
 			param.WireBinding = binding
-			if len(anno.ResolvedArgs) > 0 && anno.ResolvedArgs[0].Kind == ir.AnnotationValueString {
-				param.WireBindAs = anno.ResolvedArgs[0].Str
+			if len(anno.Args) == 0 {
+				continue
+			}
+
+			if folded, ok := foldAnnotationExpr(&pkgCtx, anno.Args[0]); ok && folded.Kind == ir.AnnotationValueString {
+				param.WireBindAs = folded.Str
 			}
 		}
 	}
