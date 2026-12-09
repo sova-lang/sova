@@ -153,6 +153,15 @@ func (p *PassBindDeclare) bindStmtScopes(pkg *ir.PackageContext, st ir.Stmt, sco
 				paramSym := pkg.Syms.NewSymbol(ir.SK_Variable, param.Name.Name, funcScope, 0, param.ID())
 				param.Name.Sym = paramSym
 				pkg.Scopes.DeclareSymbol(funcScope, param.Name.Name, paramSym, pkg.Syms)
+				for i := range param.Annotations {
+					if !isWireBindingAnnotation(param.Annotations[i].Name.Name) {
+						continue
+					}
+
+					if err := p.bindAnnotations(pkg, param.Annotations[i:i+1], scope); err != nil {
+						return err
+					}
+				}
 			}
 
 			return p.bindStmtScopes(pkg, st.Body, funcScope)

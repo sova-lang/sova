@@ -965,7 +965,7 @@ func (p *PassAnalyzeWire) deriveRoute(pc *PassContext, pkg *ir.PackageContext, f
 		resourceKebab = pluralize(resourceKebab)
 	}
 
-	p.bindParamAnnotations(pc, fn)
+	p.bindParamAnnotations(pc, pkg, fn)
 
 	var pathArgs []string
 	for _, param := range fn.Params {
@@ -1157,9 +1157,12 @@ func paramBindName(p *ir.FuncParam) string {
 	return p.Name.Name
 }
 
-func (p *PassAnalyzeWire) bindParamAnnotations(pc *PassContext, fn *ir.FuncDeclStmt) {
+func (p *PassAnalyzeWire) bindParamAnnotations(pc *PassContext, pkg *ir.PackageContext, fn *ir.FuncDeclStmt) {
+	pkgCtx := *pc
+	pkgCtx.Pkg = pkg
 	for _, param := range fn.Params {
-		for _, anno := range param.Annotations {
+		for i := range param.Annotations {
+			anno := &param.Annotations[i]
 			binding := ""
 			switch anno.Name.Name {
 			case "query":
@@ -1182,8 +1185,12 @@ func (p *PassAnalyzeWire) bindParamAnnotations(pc *PassContext, fn *ir.FuncDeclS
 			}
 
 			param.WireBinding = binding
-			if len(anno.ResolvedArgs) > 0 && anno.ResolvedArgs[0].Kind == ir.AnnotationValueString {
-				param.WireBindAs = anno.ResolvedArgs[0].Str
+			if len(anno.Args) == 0 {
+				continue
+			}
+
+			if folded, ok := foldAnnotationExpr(&pkgCtx, anno.Args[0]); ok && folded.Kind == ir.AnnotationValueString {
+				param.WireBindAs = folded.Str
 			}
 		}
 	}

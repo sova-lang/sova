@@ -109,6 +109,58 @@ func main() {
 	requireContains(t, out.jsSource, "output.js", "const WireState = Object.freeze(", "== WireState.Ok", "!= WireState.Forbidden")
 }
 
+func TestGetWireComplexParamsTravelAsJSON(t *testing.T) {
+	out := compileWireSources(t, map[string]string{
+		"backend.sova": `package app/backend on backend
+
+type Filter {
+    shared name: string = ""
+}
+
+wire(authn: false) func findItems(f: Filter, @header("X-Ids") ids: []int, limit: int): int {
+    return len(ids) + limit
+}
+
+func main() {
+}
+`,
+		"frontend.sova": `package app/frontend on frontend
+
+import "app/backend"
+
+func main() {
+    let n, _ = backend.findItems(new backend.Filter(name: "x"), [1, 2], 3)
+    println(n)
+}
+`,
+	})
+
+	requireContains(t, out.goSource, "output.go", "json.Unmarshal([]byte(raw)")
+	requireContains(t, out.jsSource, "output.js", `__qs.set("f", JSON.stringify(`, `__headers["X-Ids"] = JSON.stringify(`, `__qs.set("limit", String(`)
+}
+
+func TestWireParamBindingNamesAreFolded(t *testing.T) {
+	out := compileWireSources(t, map[string]string{"app.sova": `package app on backend
+
+const tokenHeader: string = "X-" + "Token"
+
+wire(authn: false, method: "GET", path: "/search/:uid")
+func search(@query("term") q: string, @header(tokenHeader) token: string, @cookie("sid") sid: string, @path("uid") user: string): string {
+    return q + token + sid + user
+}
+
+wire(authn: false, method: "POST")
+func save(@body("payload") data: string): string {
+    return data
+}
+
+func main() {
+}
+`})
+
+	requireContains(t, out.goSource, "output.go", `Query().Get("term")`, `Header.Get("X-Token")`, `Cookie("sid")`, `PathValue("uid")`, `__body["payload"]`)
+}
+
 func TestWiredVarsReadAsValues(t *testing.T) {
 	out := compileWireSources(t, map[string]string{
 		"backend.sova": `package app/backend on backend

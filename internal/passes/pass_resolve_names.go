@@ -129,6 +129,12 @@ func (p *PassResolveNames) resolveStmtNames(pc *PassContext, s ir.Stmt, pkg *ir.
 	case *ir.FuncDeclStmt:
 		p.resolveAnnotations(pc, v.Annotations, pkg)
 		for _, param := range v.Params {
+			for i := range param.Annotations {
+				if isWireBindingAnnotation(param.Annotations[i].Name.Name) {
+					p.resolveAnnotations(pc, param.Annotations[i:i+1], pkg)
+				}
+			}
+
 			if param.Default != nil {
 				p.resolveExprNames(pc, param.Default, pkg)
 			}
