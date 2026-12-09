@@ -104,3 +104,18 @@ func TestUnknownTupleFieldIsReported(t *testing.T) {
 		t.Fatalf("want one unknown tuple field error, got %q", errs)
 	}
 }
+
+func TestHintedCollectionLiteralElementsAreChecked(t *testing.T) {
+	src := "package app\n\ntype Holder {\n    items: []int = []\n}\n\nfunc take(xs: []int): int {\n    return len(xs)\n}\n\nfunc give(): []int {\n    return [\"a\"]\n}\n\nfunc main() {\n    let xs: []int = [\"b\"]\n    let m: map<string, int> = {\"k\": \"c\"}\n    println(take([\"d\"]))\n    let h = new Holder()\n    h.items = [\"e\"]\n    let t: ([]int, int) = ([\"f\"], 1)\n    println(xs)\n    println(m)\n    println(t)\n}\n"
+	errs := diagnosticsWithCode(t, map[string]string{"main.sova": src}, diag.ErrTypeMismatch)
+	if len(errs) != 6 {
+		t.Fatalf("want 6 element type mismatches, got %d: %q", len(errs), errs)
+	}
+}
+
+func TestOptionCollectionLiteralsTypeCheck(t *testing.T) {
+	src := "package app\n\ntype Holder {\n    items: []option<int> = [1, none]\n}\n\nfunc give(): []option<int> {\n    return [1, none]\n}\n\nfunc main() {\n    let h = new Holder()\n    h.items = [2, none]\n    let t: ([]option<int>, int) = ([3, none], 1)\n    let m: map<string, option<int> > = {\"a\": 1, \"b\": none}\n    println(give())\n    println(t)\n    println(m)\n}\n"
+	if errs := diagnosticsWithCode(t, map[string]string{"main.sova": src}, diag.ErrTypeMismatch); len(errs) != 0 {
+		t.Fatalf("unexpected type mismatches: %q", errs)
+	}
+}

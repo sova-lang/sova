@@ -1794,16 +1794,13 @@ func isErasedToAny(ctx *codegen.EmitContext, typ ir.TypID) bool {
 
 func (e *CodeEmitter) buildArrayLiteral(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.ArrayLiteral) *jen.Statement {
 	elements := make([]jen.Code, len(x.Elems))
-	liftToAny := false
-	if litTy, ok := ctx.Types.GetByID(x.GetType()); ok && (litTy.Kind == ir.TK_Slice || litTy.Kind == ir.TK_Array) && isErasedToAny(ctx, litTy.ElemType) {
-		liftToAny = true
+	var elemTyp ir.TypID
+	if litTy, ok := ctx.Types.GetByID(x.GetType()); ok && (litTy.Kind == ir.TK_Slice || litTy.Kind == ir.TK_Array) {
+		elemTyp = litTy.ElemType
 	}
 
 	for i, elem := range x.Elems {
-		elements[i] = e.buildExpr(ctx, pkg, f, elem)
-		if liftToAny {
-			elements[i] = wrapPrimitiveForAny(ctx, elem, elements[i])
-		}
+		elements[i] = e.coerceLiteralElement(ctx, pkg, f, elemTyp, elem)
 	}
 
 	return typeToGoWithContext(ctx, pkg, ctx.Types, x.GetType()).(*jen.Statement).Values(elements...)
@@ -1819,17 +1816,8 @@ func (e *CodeEmitter) buildMapLiteral(ctx *codegen.EmitContext, pkg *ir.PackageC
 	}
 
 	for _, entry := range x.Entries {
-		var key jen.Code = e.buildExpr(ctx, pkg, f, entry.Key)
-		if isErasedToAny(ctx, keyTyp) {
-			key = wrapPrimitiveForAny(ctx, entry.Key, key)
-		}
-
-		var value jen.Code = e.buildExpr(ctx, pkg, f, entry.Value)
-		if isErasedToAny(ctx, valueTyp) {
-			value = wrapPrimitiveForAny(ctx, entry.Value, value)
-		}
-
-		dict[key] = value
+		key := e.coerceLiteralElement(ctx, pkg, f, keyTyp, entry.Key)
+		dict[key] = e.coerceLiteralElement(ctx, pkg, f, valueTyp, entry.Value)
 	}
 
 	return typeToGoWithContext(ctx, pkg, ctx.Types, x.GetType()).(*jen.Statement).Values(dict)
