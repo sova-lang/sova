@@ -1084,10 +1084,67 @@ func (e *CodeEmitter) buildBinaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 		}
 	}
 
+	if isFloatBinaryOp(ctx.Types, x) {
+		left := e.buildFloatOperand(ctx, pkg, f, x.Left)
+		right := e.buildFloatOperand(ctx, pkg, f, x.Right)
+		return jen.Parens(left).Op(string(x.Op)).Parens(right)
+	}
+
 	left := e.buildExpr(ctx, pkg, f, x.Left)
 	right := e.buildExpr(ctx, pkg, f, x.Right)
 	op := string(x.Op)
 	return jen.Parens(left).Op(op).Parens(right)
+}
+
+func isFloatBinaryOp(tt *ir.TypeTable, x *ir.BinaryExpr) bool {
+	switch x.Op {
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpDiv, ir.OpEq, ir.OpNeq, ir.OpLt, ir.OpLte, ir.OpGt, ir.OpGte:
+	default:
+		return false
+	}
+
+	left := goNumericPrimitiveName(x.Left.GetType(), tt)
+	right := goNumericPrimitiveName(x.Right.GetType(), tt)
+	if left == "" || right == "" {
+		return false
+	}
+
+	return left == "float64" || right == "float64"
+}
+
+func (e *CodeEmitter) buildFloatOperand(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, operand ir.Expr) jen.Code {
+	if isNumericLiteral(operand) {
+		for {
+			grouped, ok := operand.(*ir.GroupedExpr)
+			if !ok {
+				break
+			}
+
+			operand = grouped.Expr
+		}
+
+		return jen.Id("float64").Call(e.buildExpr(ctx, pkg, f, operand))
+	}
+
+	built := e.buildExpr(ctx, pkg, f, operand)
+	if operand.GetType() != ctx.Types.PrimFloat() {
+		return jen.Id("float64").Call(built)
+	}
+
+	return built
+}
+
+func isNumericLiteral(expr ir.Expr) bool {
+	switch x := expr.(type) {
+	case *ir.LitInt, *ir.LitFloat:
+		return true
+	case *ir.GroupedExpr:
+		return isNumericLiteral(x.Expr)
+	case *ir.UnaryExpr:
+		return (x.Op == ir.OpSub || x.Op == ir.OpAdd) && isNumericLiteral(x.Expr)
+	}
+
+	return false
 }
 
 func (e *CodeEmitter) buildCoalesceExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.CoalesceExpr) *jen.Statement {
