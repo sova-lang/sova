@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"sova/internal/bundler"
 	"sova/internal/passes"
 	"sova/internal/services/compiler"
 	"sova/internal/termui"
@@ -172,8 +173,13 @@ func runDev(cfg BuildConfig) error {
 
 	cfg.SourceDir = root
 
+	npmResult, err := materializeNPMDeps(root)
+	if err != nil {
+		return err
+	}
+
 	termui.Step("compiling project")
-	firstCtx, err := compileOnce(cfg)
+	firstCtx, err := compileOnce(cfg, npmResult)
 	if err != nil {
 		termui.Failure("initial compile failed - fix the diagnostics above and rerun")
 		return err
@@ -262,7 +268,7 @@ func runDev(cfg BuildConfig) error {
 
 		fireTimer = time.AfterFunc(debounce, func() {
 			termui.Step("recompiling")
-			ctx, err := compileOnce(cfg)
+			ctx, err := compileOnce(cfg, npmResult)
 			if err != nil {
 				termui.Failure("compile failed - waiting for the next change")
 				return
@@ -306,11 +312,13 @@ func runDev(cfg BuildConfig) error {
 	}
 }
 
-func compileOnce(cfg BuildConfig) (*compiler.CompilerContext, error) {
+func compileOnce(cfg BuildConfig, npmResult *NPMResult) (*compiler.CompilerContext, error) {
 	_, files, err := collectSources(cfg)
 	if err != nil {
 		return nil, err
 	}
+
+	files = appendNPMBindingSources(files, npmResult, cfg.OutputDir)
 
 	c := compiler.New()
 	c.SetBuildConfig(CacheKey, cfg)
@@ -333,7 +341,28 @@ func compileOnce(cfg BuildConfig) (*compiler.CompilerContext, error) {
 		return c, fmt.Errorf("stage @embed assets: %w", err)
 	}
 
+	if err := bundleNPMImports(cfg, npmResult); err != nil {
+		return c, err
+	}
+
 	return c, nil
+}
+
+func bundleNPMImports(cfg BuildConfig, npmResult *NPMResult) error {
+	if npmResult == nil {
+		return nil
+	}
+
+	emittedJS := filepath.Join(cfg.OutputDir, cfg.OutputName+".js")
+	if _, err := os.Stat(emittedJS); err != nil {
+		return nil
+	}
+
+	if err := bundler.BundleInPlace(emittedJS, []string{npmResult.NodeModulesPath}); err != nil {
+		return fmt.Errorf("bundle npm imports: %w", err)
+	}
+
+	return nil
 }
 
 func embedSourcePaths(c *compiler.CompilerContext) []string {

@@ -96,6 +96,32 @@ func Run(opts Options) (*Result, error) {
 	}, nil
 }
 
+// BundleInPlace bundles entryJS together with the bare module imports it references and overwrites entryJS with the result. The input source map referenced by entryJS is chained into the new linked source map, so dev tooling keeps pointing at the original sources.
+func BundleInPlace(entryJS string, nodePaths []string) error {
+	if entryJS == "" {
+		return fmt.Errorf("bundler: EntryJS is required")
+	}
+
+	result := api.Build(api.BuildOptions{
+		EntryPoints:    []string{entryJS},
+		Outfile:        entryJS,
+		AllowOverwrite: true,
+		Bundle:         true,
+		Format:         api.FormatESModule,
+		Platform:       api.PlatformBrowser,
+		Target:         api.ES2022,
+		Sourcemap:      api.SourceMapLinked,
+		SourcesContent: api.SourcesContentInclude,
+		NodePaths:      nodePaths,
+		Write:          true,
+	})
+	if len(result.Errors) > 0 {
+		return fmt.Errorf("bundler: esbuild reported %d error(s): %s", len(result.Errors), formatEsbuildMessages(result.Errors))
+	}
+
+	return nil
+}
+
 func buildManifest(files []api.OutputFile, assetsDir string) (Manifest, error) {
 	var m Manifest
 	for _, f := range files {
