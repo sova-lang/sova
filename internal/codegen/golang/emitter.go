@@ -37,6 +37,7 @@ type CodeEmitter struct {
 	wiredVars       []*ir.VarDeclStmt
 	composableDepth int
 	externImports   map[string]string
+	guardedSyms     map[ir.SymID]bool
 }
 
 func (e *CodeEmitter) Init(ctx *codegen.EmitContext) error {
@@ -215,7 +216,7 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 		}
 	}
 
-	if needsGoModTidy(ctx) {
+	if needsGoModTidy(ctx) || hasThirdPartyImports(rendered) {
 		if err := goModTidy(outDir); err != nil {
 			return fmt.Errorf("go mod tidy in %s: %w", outDir, err)
 		}
@@ -520,21 +521,9 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 				target = target.Dot(goExportedName(fld.Name))
 			}
 
-			rhs := e.buildExpr(ctx, pkg, f, s.Value)
+			var rhs jen.Code = e.buildExpr(ctx, pkg, f, s.Value)
 			if s.Op == ir.OpAssign && s.Value != nil {
-				targetTyp := fieldAssignmentTargetType(ctx, pkg, s)
-				srcTyp := s.Value.GetType()
-				if targetTyp != 0 && srcTyp != 0 {
-					if targetTy, ok := ctx.Types.GetByID(targetTyp); ok && targetTy.Kind == ir.TK_Option {
-						if srcTy, ok2 := ctx.Types.GetByID(srcTyp); ok2 && srcTy.Kind != ir.TK_Option && srcTy.Kind != ir.TK_PrimitiveNone {
-							tempVar := e.hk.NewTemp()
-							rhs = jen.Func().Params().Op("*").Add(typeToGoWithContext(ctx, pkg, ctx.Types, targetTy.ElemType)).Block(
-								jen.Var().Id(tempVar).Add(typeToGoWithContext(ctx, pkg, ctx.Types, targetTy.ElemType)).Op("=").Add(rhs),
-								jen.Return(jen.Op("&").Id(tempVar)),
-							).Call()
-						}
-					}
-				}
+				rhs = e.coerceValue(ctx, pkg, fieldAssignmentTargetType(ctx, pkg, s), s.Value.GetType(), rhs)
 			}
 
 			return target.Op(string(s.Op)).Add(rhs)
@@ -585,7 +574,8 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 			}
 
 			e.withStmt(block, func() jen.Code {
-				return lhsBuild().Op("=").Add(e.buildExpr(ctx, pkg, f, s.Value))
+				rhs := e.coerceValue(ctx, pkg, typeOfSym(pkg, target.Name.Sym), s.Value.GetType(), e.buildExpr(ctx, pkg, f, s.Value))
+				return lhsBuild().Op("=").Add(rhs)
 			})
 			if origName := reactiveWireVarOriginalName(ctx, target.Name.Sym); origName != "" {
 				e.withStmt(block, func() jen.Code {
@@ -713,16 +703,16 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 					returnType, _ = ctx.Types.GetByID(e.currentFunc.ReturnType.Typ)
 				}
 
+				if returnType != nil && returnType.Kind == ir.TK_Tuple {
+					return jen.Return(e.buildTupleValues(ctx, pkg, f, s.Results, returnType.ID))
+				}
+
 				var exprs []jen.Code
 				for _, result := range s.Results {
 					exprs = append(exprs, e.buildExpr(ctx, pkg, f, result))
 				}
 
-				if returnType != nil && returnType.Kind == ir.TK_Tuple {
-					return jen.Return(jen.Index().Any().Values(exprs...))
-				} else {
-					return jen.Return(jen.List(exprs...))
-				}
+				return jen.Return(jen.List(exprs...))
 			}
 		})
 	case *ir.GuardStmt:
@@ -745,6 +735,8 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 					g.Return()
 				} else if len(s.Returns) == 1 {
 					g.Return(e.buildExpr(ctx, pkg, f, s.Returns[0]))
+				} else if returnType := e.currentReturnType(ctx); returnType != nil && returnType.Kind == ir.TK_Tuple {
+					g.Return(e.buildTupleValues(ctx, pkg, f, s.Returns, returnType.ID))
 				} else {
 					var exprs []jen.Code
 					for _, ret := range s.Returns {
@@ -771,6 +763,10 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 				)
 
 				ctx.Names.ReplaceMangledName(vr.Ref.Sym, newMangledName)
+				if e.guardedSyms == nil {
+					e.guardedSyms = map[ir.SymID]bool{}
+				}
+				e.guardedSyms[vr.Ref.Sym] = true
 			}
 
 			return ifCode
@@ -846,6 +842,10 @@ func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext
 	case *ir.WhenExpr:
 		return e.buildWhenExpr(ctx, pkg, f, x)
 	case *ir.UnaryExpr:
+		if x.Op == ir.OpNot {
+			return jen.Op("^").Add(e.buildExpr(ctx, pkg, f, x.Expr))
+		}
+
 		return jen.Op(string(x.Op)).Add(e.buildExpr(ctx, pkg, f, x.Expr))
 	case *ir.PrefixUnaryExpr:
 		return e.buildPrefixUnaryExpr(ctx, pkg, f, x)
@@ -862,7 +862,7 @@ func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext
 	case *ir.OptionUnwrapExpr:
 		return e.buildOptionUnwrapExpr(ctx, pkg, f, x)
 	case *ir.InstanceofExpr:
-		return jen.False()
+		return e.buildInstanceofExpr(ctx, pkg, f, x)
 	case *ir.AsExpr:
 		return e.buildAsExpr(ctx, pkg, f, x)
 	case *ir.AssignmentExpr:
@@ -1054,6 +1054,11 @@ func (e *CodeEmitter) buildOptionUnwrapExpr(ctx *codegen.EmitContext, pkg *ir.Pa
 	if vr, ok := x.Expr.(*ir.VarRef); ok && vr.Ref.Sym != 0 {
 		if sym, ok := pkg.Syms.GetByID(vr.Ref.Sym); ok {
 			storage = sym.Typ
+			if e.guardedSyms[vr.Ref.Sym] {
+				if ty, ok := ctx.Types.GetByID(storage); ok && ty.Kind == ir.TK_Option {
+					storage = ty.ElemType
+				}
+			}
 		}
 	}
 
@@ -1317,12 +1322,7 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 						isMethod = true
 						curType = method.Type
 
-						methodSym := getMethodSymbol(ctx, pkg, ty.Enum.Name, fld.Name)
-						if methodSym != 0 {
-							cur = jen.Add(cur).Dot(symName(ctx, methodSym))
-						} else {
-							cur = jen.Add(cur).Dot(fld.Name)
-						}
+						cur = jen.Add(cur).Dot(fld.Name)
 
 						break
 					}
@@ -1407,9 +1407,7 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 					}
 
 					if funcTypeDef.Func.Params[i] != nil && funcTypeDef.Func.Params[i].Type != nil {
-						if unwrapped := wrapOptionWideningToAny(ctx, funcTypeDef.Func.Params[i].Type.Typ, x.Args[i].Expr.GetType(), emitted); unwrapped != nil {
-							emitted = unwrapped
-						}
+						emitted = e.coerceValue(ctx, pkg, funcTypeDef.Func.Params[i].Type.Typ, x.Args[i].Expr.GetType(), emitted)
 					}
 
 					args[i] = emitted
@@ -1554,7 +1552,10 @@ func (e *CodeEmitter) buildFuncLitExpr(ctx *codegen.EmitContext, pkg *ir.Package
 	}
 
 	return funcStmt.BlockFunc(func(g *jen.Group) {
+		prevFunc := e.currentFunc
+		e.currentFunc = &ir.FuncDeclStmt{ReturnType: x.ReturnType}
 		e.emitBlock(ctx, pkg, f, g, x.Body.Stmts)
+		e.currentFunc = prevFunc
 	})
 }
 
@@ -1604,12 +1605,7 @@ func (e *CodeEmitter) buildTupleLiteral(ctx *codegen.EmitContext, pkg *ir.Packag
 		return jen.Index().Any().Values()
 	}
 
-	var elements []jen.Code
-	for _, elem := range x.Elems {
-		elements = append(elements, e.buildExpr(ctx, pkg, f, elem))
-	}
-
-	return jen.Index().Any().Values(elements...)
+	return e.buildTupleValues(ctx, pkg, f, x.Elems, x.GetType()).(*jen.Statement)
 }
 
 func (e *CodeEmitter) buildStringTemplateExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.StringTemplateExpr) *jen.Statement {
@@ -1672,6 +1668,8 @@ func (e *CodeEmitter) buildNewExpr(ctx *codegen.EmitContext, pkg *ir.PackageCont
 					var emitted jen.Code = e.buildExpr(ctx, pkg, f, arg.Expr)
 					if paramFp != nil && paramFp.Type != nil && typeContainsTypeParam(ctx.Types, paramFp.Type.Typ) {
 						emitted = wrapPrimitiveForAny(ctx, arg.Expr, emitted)
+					} else if paramFp != nil && paramFp.Type != nil {
+						emitted = e.coerceValue(ctx, pkg, paramFp.Type.Typ, arg.Expr.GetType(), emitted)
 					}
 
 					args[i] = emitted
@@ -1695,7 +1693,7 @@ func (e *CodeEmitter) buildNewExpr(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		}
 	}
 
-	return jen.Op("&").Id(typeName).Values(inits...)
+	return jen.Parens(jen.Op("&").Id(typeName).Values(inits...))
 }
 
 func (e *CodeEmitter) buildComposableCall(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.ComposableCallExpr) *jen.Statement {
@@ -2185,25 +2183,6 @@ func findSymInPkg(ctx *codegen.EmitContext, pkg *ir.PackageContext, enumName str
 	return 0
 }
 
-func getMethodSymbol(ctx *codegen.EmitContext, pkg *ir.PackageContext, enumName string, methodName string) ir.SymID {
-
-	for sym := ir.SymID(1); ; sym++ {
-		s, ok := pkg.Syms.GetByID(sym)
-		if !ok {
-			break
-		}
-
-		if s.Kind == ir.SK_Function {
-			if orig, ok := ctx.Names.GetOriginalName(sym); ok && orig == methodName {
-
-				return sym
-			}
-		}
-	}
-
-	return 0
-}
-
 func typeOfVar(pkg *ir.PackageContext, v *ir.VarDeclStmt) ir.TypID {
 	if len(v.Targets) == 1 && v.Targets[0].TypeAnn != nil && v.Targets[0].TypeAnn.Typ != 0 {
 		return v.Targets[0].TypeAnn.Typ
@@ -2414,7 +2393,9 @@ func goPrimitiveConversion(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *
 	case srcTy == in && dstTy == fl:
 		return jen.Id("float64").Call(src)
 	case srcTy == fl && dstTy == in:
-		return jen.Id("int64").Call(src)
+		return jen.Func().Params(jen.Id("__f").Float64()).Int64().Block(
+			jen.Return(jen.Id("int64").Call(jen.Id("__f"))),
+		).Call(src)
 	case srcTy == in && dstTy == ch:
 		return jen.Id("rune").Call(src)
 	case srcTy == ch && dstTy == in:
@@ -2555,7 +2536,7 @@ func fmtSprintfKey(ty ir.TypID, tt *ir.TypeTable) string {
 		case ir.TK_PrimitiveInt:
 			return "%d"
 		case ir.TK_PrimitiveFloat:
-			return "%f"
+			return "%v"
 		case ir.TK_PrimitiveBool:
 			return "%t"
 		case ir.TK_PrimitiveString:
@@ -5103,6 +5084,13 @@ func (e *CodeEmitter) emitVarDeclStmt(ctx *codegen.EmitContext, pkg *ir.PackageC
 							asConst = false
 						}
 					}
+
+					if rhs != nil {
+						if conv := e.coerceStructural(ctx, pkg, targetType, initType, rhs); conv != nil {
+							rhs = conv
+							asConst = false
+						}
+					}
 				}
 			}
 
@@ -5617,6 +5605,14 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 		})
 	}
 
+	if structNeedsStringer(s) {
+		e.withStmt(block, func() jen.Code {
+			return jen.Func().Params(jen.Id("this").Op("*").Id(typeName)).Id("String").Params().String().Block(
+				jen.Return(jen.Id("this").Dot("toString").Call()),
+			)
+		})
+	}
+
 	if !hasUserHashCode {
 		decl := s
 		e.emitAutogeneratedMarker(ctx, block)
@@ -5713,6 +5709,7 @@ func (e *CodeEmitter) emitEnumDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 			})
 		})
 
+		e.emitEnumMethods(ctx, pkg, f, block, s, jen.Id(enumName))
 		return
 	}
 
@@ -5782,10 +5779,14 @@ func (e *CodeEmitter) emitEnumDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 		)
 	})
 
+	e.emitEnumMethods(ctx, pkg, f, block, s, jen.Op("*").Id(enumName))
+}
+
+func (e *CodeEmitter) emitEnumMethods(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, s *ir.EnumDeclStmt, receiverType *jen.Statement) {
 	for _, method := range s.Methods {
 		methodDef := method
 		e.withStmt(block, func() jen.Code {
-			methodName := symName(ctx, methodDef.Name.Sym)
+			methodName := methodDef.Name.Name
 
 			params := make([]jen.Code, len(methodDef.Params))
 			for i, param := range methodDef.Params {
@@ -5794,16 +5795,19 @@ func (e *CodeEmitter) emitEnumDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 				params[i] = jen.Id(paramName).Add(paramType)
 			}
 
-			funcDecl := jen.Func().Params(jen.Id("this").Op("*").Id(enumName)).
+			funcDecl := jen.Func().Params(jen.Id("this").Add(receiverType.Clone())).
 				Id(methodName).Params(params...)
 
-			if methodDef.ReturnType.Typ != ctx.Types.TypNone() {
+			if methodDef.ReturnType != nil && methodDef.ReturnType.Typ != 0 && methodDef.ReturnType.Typ != ctx.Types.TypNone() {
 				returnType := typeToGoWithContext(ctx, pkg, ctx.Types, methodDef.ReturnType.Typ)
 				funcDecl = funcDecl.Add(returnType)
 			}
 
 			return funcDecl.BlockFunc(func(g *jen.Group) {
+				prevFunc := e.currentFunc
+				e.currentFunc = methodDef
 				e.emitBlock(ctx, pkg, f, g, methodDef.Body.Stmts)
+				e.currentFunc = prevFunc
 			})
 		})
 	}
