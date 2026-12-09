@@ -668,6 +668,14 @@ func (v *BaseSovaVisitor) VisitAssignmentOp(ctx *AssignmentOpContext) interface{
 	return v.VisitChildren(ctx)
 }
 
+func (v *BaseSovaVisitor) VisitShiftRightOp(ctx *ShiftRightOpContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseSovaVisitor) VisitShiftRightAssignOp(ctx *ShiftRightAssignOpContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
 func (v *BaseSovaVisitor) VisitLiteral(ctx *LiteralContext) interface{} {
 	return v.VisitChildren(ctx)
 }

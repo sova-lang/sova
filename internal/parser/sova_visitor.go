@@ -503,6 +503,12 @@ type SovaVisitor interface {
 	// Visit a parse tree produced by SovaParser#assignmentOp.
 	VisitAssignmentOp(ctx *AssignmentOpContext) interface{}
 
+	// Visit a parse tree produced by SovaParser#shiftRightOp.
+	VisitShiftRightOp(ctx *ShiftRightOpContext) interface{}
+
+	// Visit a parse tree produced by SovaParser#shiftRightAssignOp.
+	VisitShiftRightAssignOp(ctx *ShiftRightAssignOpContext) interface{}
+
 	// Visit a parse tree produced by SovaParser#literal.
 	VisitLiteral(ctx *LiteralContext) interface{}
 

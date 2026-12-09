@@ -1011,6 +1011,18 @@ func (s *BaseSovaListener) EnterAssignmentOp(ctx *AssignmentOpContext) {}
 // ExitAssignmentOp is called when production assignmentOp is exited.
 func (s *BaseSovaListener) ExitAssignmentOp(ctx *AssignmentOpContext) {}
 
+// EnterShiftRightOp is called when production shiftRightOp is entered.
+func (s *BaseSovaListener) EnterShiftRightOp(ctx *ShiftRightOpContext) {}
+
+// ExitShiftRightOp is called when production shiftRightOp is exited.
+func (s *BaseSovaListener) ExitShiftRightOp(ctx *ShiftRightOpContext) {}
+
+// EnterShiftRightAssignOp is called when production shiftRightAssignOp is entered.
+func (s *BaseSovaListener) EnterShiftRightAssignOp(ctx *ShiftRightAssignOpContext) {}
+
+// ExitShiftRightAssignOp is called when production shiftRightAssignOp is exited.
+func (s *BaseSovaListener) ExitShiftRightAssignOp(ctx *ShiftRightAssignOpContext) {}
+
 // EnterLiteral is called when production literal is entered.
 func (s *BaseSovaListener) EnterLiteral(ctx *LiteralContext) {}
 

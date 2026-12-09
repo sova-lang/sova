@@ -503,6 +503,12 @@ type SovaListener interface {
 	// EnterAssignmentOp is called when entering the assignmentOp production.
 	EnterAssignmentOp(c *AssignmentOpContext)
 
+	// EnterShiftRightOp is called when entering the shiftRightOp production.
+	EnterShiftRightOp(c *ShiftRightOpContext)
+
+	// EnterShiftRightAssignOp is called when entering the shiftRightAssignOp production.
+	EnterShiftRightAssignOp(c *ShiftRightAssignOpContext)
+
 	// EnterLiteral is called when entering the literal production.
 	EnterLiteral(c *LiteralContext)
 
@@ -1057,6 +1063,12 @@ type SovaListener interface {
 
 	// ExitAssignmentOp is called when exiting the assignmentOp production.
 	ExitAssignmentOp(c *AssignmentOpContext)
+
+	// ExitShiftRightOp is called when exiting the shiftRightOp production.
+	ExitShiftRightOp(c *ShiftRightOpContext)
+
+	// ExitShiftRightAssignOp is called when exiting the shiftRightAssignOp production.
+	ExitShiftRightAssignOp(c *ShiftRightAssignOpContext)
 
 	// ExitLiteral is called when exiting the literal production.
 	ExitLiteral(c *LiteralContext)

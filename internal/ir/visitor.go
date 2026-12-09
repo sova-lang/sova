@@ -1949,10 +1949,8 @@ func (v *HirVisitor) VisitPostfixUnaryExprStmt(ctx *parser.PostfixUnaryExprStmtC
 }
 
 func (v *HirVisitor) VisitFieldAssignmentExprStmt(ctx *parser.FieldAssignmentExprStmtContext) any {
-	opStr := ctx.AssignmentOp().GetText()
-	op, ok := v.parseOp(opStr)
+	op, ok := v.compoundOp(ctx.AssignmentOp())
 	if !ok {
-		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx.AssignmentOp()), opStr)
 		return nil
 	}
 
@@ -1979,10 +1977,8 @@ func (v *HirVisitor) VisitFieldAssignmentExprStmt(ctx *parser.FieldAssignmentExp
 }
 
 func (v *HirVisitor) VisitAssignmentExprStmt(ctx *parser.AssignmentExprStmtContext) any {
-	opStr := ctx.AssignmentOp().GetText()
-	op, ok := v.parseOp(opStr)
+	op, ok := v.compoundOp(ctx.AssignmentOp())
 	if !ok {
-		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx.AssignmentOp()), opStr)
 		return nil
 	}
 
@@ -2002,10 +1998,8 @@ func (v *HirVisitor) VisitAssignmentExprStmt(ctx *parser.AssignmentExprStmtConte
 }
 
 func (v *HirVisitor) VisitIndexAssignmentExprStmt(ctx *parser.IndexAssignmentExprStmtContext) any {
-	opStr := ctx.AssignmentOp().GetText()
-	op, ok := v.parseOp(opStr)
+	op, ok := v.compoundOp(ctx.AssignmentOp())
 	if !ok {
-		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx.AssignmentOp()), opStr)
 		return nil
 	}
 
@@ -2198,7 +2192,34 @@ func (v *HirVisitor) VisitAddBinaryExpr(ctx *parser.AddBinaryExprContext) any {
 }
 
 func (v *HirVisitor) VisitShiftBinaryExpr(ctx *parser.ShiftBinaryExprContext) any {
-	return v.buildBinaryExpr(ctx, ctx.Expr(0), ctx.Expr(1))
+	if ctx.ShiftRightOp() == nil {
+		return v.buildBinaryExpr(ctx, ctx.Expr(0), ctx.Expr(1))
+	}
+
+	v.compoundOp(ctx.ShiftRightOp())
+	return &BinaryExpr{
+		node:     v.mkNode(ctx),
+		exprBase: exprBase{},
+		Left:     v.Visit(ctx.Expr(0)).(Expr),
+		Op:       OpShr,
+		Right:    v.Visit(ctx.Expr(1)).(Expr),
+	}
+}
+
+func (v *HirVisitor) compoundOp(ctx antlr.ParserRuleContext) (Op, bool) {
+	start, stop := ctx.GetStart(), ctx.GetStop()
+	text := ctx.GetText()
+	if stop.GetStop()-start.GetStart()+1 != len(text) {
+		source := start.GetInputStream().GetTextFromInterval(antlr.NewInterval(start.GetStart(), stop.GetStop()))
+		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx), source)
+	}
+
+	op, ok := v.parseOp(text)
+	if !ok {
+		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx), text)
+	}
+
+	return op, ok
 }
 
 func (v *HirVisitor) VisitCmpBinaryExpr(ctx *parser.CmpBinaryExprContext) any {
