@@ -567,7 +567,12 @@ func (p *Printer) printWireSpec(w *ir.WireSpec) {
 			quoted[i] = quoteString(r)
 		}
 
-		parts = append(parts, "authz: ["+strings.Join(quoted, ", ")+"]")
+		roles := "[" + strings.Join(quoted, ", ") + "]"
+		if w.RequireAllOf {
+			roles = "{ all: " + roles + " }"
+		}
+
+		parts = append(parts, "authz: "+roles)
 	}
 
 	if !w.RequireAuthN {

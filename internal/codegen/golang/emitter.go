@@ -4421,9 +4421,8 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			)
 		}
 
-		for _, role := range vd.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(vd.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json")),
 				jen.Id("w").Dot("WriteHeader").Call(jen.Qual("net/http", "StatusForbidden")),
 				jen.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{
@@ -4449,6 +4448,30 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			jen.Lit("state"): jen.Int64().Call(jen.Id("WireStateOk")),
 		}))
 	}))
+}
+
+func wireForbiddenCondition(spec *ir.WireSpec) *jen.Statement {
+	if spec == nil || len(spec.RequiredRoles) == 0 {
+		return nil
+	}
+
+	join := "||"
+	if !spec.RequireAllOf {
+		join = "&&"
+	}
+
+	var cond *jen.Statement
+	for _, role := range spec.RequiredRoles {
+		missing := jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(role))
+		if cond == nil {
+			cond = missing
+			continue
+		}
+
+		cond = cond.Op(join).Add(missing)
+	}
+
+	return cond
 }
 
 func resolveWireMaxBody(spec *ir.WireSpec) int64 {
@@ -4564,9 +4587,8 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 			)
 		}
 
-		for _, role := range fn.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(fn.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json")),
 				jen.Id("w").Dot("WriteHeader").Call(jen.Qual("net/http", "StatusForbidden")),
 				jen.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{
@@ -4817,9 +4839,8 @@ func (e *CodeEmitter) emitWiredWSAdapter(ctx *codegen.EmitContext, pkg *ir.Packa
 			)
 		}
 
-		for _, role := range fn.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(fn.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Return(jen.Nil(), jen.Id("WireStateForbidden")),
 			)
 		}

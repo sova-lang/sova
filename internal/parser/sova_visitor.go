@@ -119,6 +119,9 @@ type SovaVisitor interface {
 	// Visit a parse tree produced by SovaParser#wireOption.
 	VisitWireOption(ctx *WireOptionContext) interface{}
 
+	// Visit a parse tree produced by SovaParser#wireRoleSet.
+	VisitWireRoleSet(ctx *WireRoleSetContext) interface{}
+
 	// Visit a parse tree produced by SovaParser#funcParamList.
 	VisitFuncParamList(ctx *FuncParamListContext) interface{}
 

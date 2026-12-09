@@ -1,5 +1,7 @@
 package ir
 
+import "sova/internal/diag"
+
 type WireGroupStmt struct {
 	node
 	Wire  *WireSpec
@@ -23,17 +25,22 @@ type WireSpec struct {
 	Options       map[string]WireOptValue
 	RequireAuthN  bool
 	RequiredRoles []string
+	RequireAllOf  bool
 	Ruleset       string
+	GroupRulesets []string
 	Transport     string
 	UsesSession   bool
 }
 
 type WireOptValue struct {
-	Str  string
-	Int  int64
-	Bool bool
-	Strs []string
-	Kind WireOptValueKind
+	Str      string
+	Int      int64
+	Bool     bool
+	Strs     []string
+	AllOf    bool
+	Kind     WireOptValueKind
+	Span     diag.TextSpan
+	NameSpan diag.TextSpan
 }
 
 type WireOptValueKind int
@@ -44,4 +51,5 @@ const (
 	WireOptInt
 	WireOptBool
 	WireOptStringArray
+	WireOptRoleSet
 )

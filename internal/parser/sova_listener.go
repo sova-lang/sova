@@ -119,6 +119,9 @@ type SovaListener interface {
 	// EnterWireOption is called when entering the wireOption production.
 	EnterWireOption(c *WireOptionContext)
 
+	// EnterWireRoleSet is called when entering the wireRoleSet production.
+	EnterWireRoleSet(c *WireRoleSetContext)
+
 	// EnterFuncParamList is called when entering the funcParamList production.
 	EnterFuncParamList(c *FuncParamListContext)
 
@@ -667,6 +670,9 @@ type SovaListener interface {
 
 	// ExitWireOption is called when exiting the wireOption production.
 	ExitWireOption(c *WireOptionContext)
+
+	// ExitWireRoleSet is called when exiting the wireRoleSet production.
+	ExitWireRoleSet(c *WireRoleSetContext)
 
 	// ExitFuncParamList is called when exiting the funcParamList production.
 	ExitFuncParamList(c *FuncParamListContext)

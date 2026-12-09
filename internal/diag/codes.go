@@ -85,6 +85,8 @@ var (
 	ErrReactiveMethodCollision        = templateErr(CategorySemantic, "method '%s' collides with the auto-generated %s for `@reactive` field '%[3]s'; each @reactive field reserves `set%[4]s` and `observe%[4]s` - rename your method (e.g. `change%[4]s`, `update%[4]s`, `on%[4]sChanged`) or drop `@reactive` to take full manual control")
 	ErrImportNotResolved              = templateErr(CategorySemantic, "cannot resolve import: %s")
 	ErrCrossSideReference             = templateErr(CategorySemantic, "'%s' is declared on the %s and cannot be used from a %s file unless it is wired; add `wire` to its declaration")
+	ErrWireUnknownOption              = templateErr(CategorySemantic, "unknown wire option '%s'; known options are: %s")
+	ErrWireOptionInvalidValue         = templateErr(CategorySemantic, "wire option '%s' must be %s")
 
 	ErrTypeMismatch        = templateErr(CategoryType, "Type mismatch: expected %s, got %s")
 	ErrTypeNotIndexable    = templateErr(CategoryType, "Type %s is not indexable")

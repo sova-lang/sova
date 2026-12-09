@@ -123,7 +123,8 @@ genericParams : LT genericParam (',' genericParam)* GT;
 genericParam : ID (':' qualifiedRef ('+' qualifiedRef)*)? ('with' qualifiedRef ('+' qualifiedRef)*)?;
 wireSpec : 'wire' (':' ID)? wireOptions?;
 wireOptions : '(' wireOption (',' wireOption)* ')';
-wireOption : ID ':' expr;
+wireOption : ID ':' (wireRoleSet | expr);
+wireRoleSet : '{' (ID | ANY) ':' expr '}';
 funcParamList : funcParam (',' funcParam)*;
 funcParam : annotation* VARARG? softId typeAnnot ('=' expr)?;
 
@@ -473,4 +474,4 @@ SEMI : ';' -> skip;
 DOC_BLOCK_COMMENT : '/**' .*? '*/' -> channel(HIDDEN);
 MULTI_COMMENT : '/*' .*? '*/' -> skip;
 DOC_COMMENT : '///' ~[\r\n]* -> channel(HIDDEN);
-COMMENT : '//' ~[\r\n]* -> skip;
+COMMENT : '//' ~[\r\n]* -> skip;

@@ -243,6 +243,12 @@ func (s *BaseSovaListener) EnterWireOption(ctx *WireOptionContext) {}
 // ExitWireOption is called when production wireOption is exited.
 func (s *BaseSovaListener) ExitWireOption(ctx *WireOptionContext) {}
 
+// EnterWireRoleSet is called when production wireRoleSet is entered.
+func (s *BaseSovaListener) EnterWireRoleSet(ctx *WireRoleSetContext) {}
+
+// ExitWireRoleSet is called when production wireRoleSet is exited.
+func (s *BaseSovaListener) ExitWireRoleSet(ctx *WireRoleSetContext) {}
+
 // EnterFuncParamList is called when production funcParamList is entered.
 func (s *BaseSovaListener) EnterFuncParamList(ctx *FuncParamListContext) {}
 

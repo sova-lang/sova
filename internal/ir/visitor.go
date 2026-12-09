@@ -878,7 +878,7 @@ func (v *HirVisitor) VisitWireRulesetStmt(ctx *parser.WireRulesetStmtContext) an
 	if opts := ctx.WireOptions(); opts != nil {
 		for _, o := range opts.AllWireOption() {
 			key := o.ID().GetSymbol().GetText()
-			rs.Options[key] = v.parseWireOptionValue(o.Expr())
+			rs.Options[key] = v.buildWireOption(o)
 		}
 	}
 
@@ -895,7 +895,7 @@ func (v *HirVisitor) buildWireSpec(ws parser.IWireSpecContext) *WireSpec {
 	if opts := ws.WireOptions(); opts != nil {
 		for _, o := range opts.AllWireOption() {
 			key := o.ID().GetSymbol().GetText()
-			spec.Options[key] = v.parseWireOptionValue(o.Expr())
+			spec.Options[key] = v.buildWireOption(o)
 		}
 	}
 
@@ -942,13 +942,7 @@ func mergeWireSpec(child, group *WireSpec) *WireSpec {
 	}
 
 	if child == nil {
-		out := &WireSpec{Options: map[string]WireOptValue{}}
-
-		for k, v := range group.Options {
-			out.Options[k] = v
-		}
-
-		return out
+		child = &WireSpec{}
 	}
 
 	if child.Options == nil {
@@ -959,6 +953,10 @@ func mergeWireSpec(child, group *WireSpec) *WireSpec {
 		if _, has := child.Options[k]; !has {
 			child.Options[k] = v
 		}
+	}
+
+	if group.Ruleset != "" {
+		child.GroupRulesets = append(child.GroupRulesets, group.Ruleset)
 	}
 
 	return child
@@ -1063,34 +1061,134 @@ func (v *HirVisitor) VisitVarDeclTarget(ctx *parser.VarDeclTargetContext) any {
 	return target
 }
 
+func (v *HirVisitor) buildWireOption(o parser.IWireOptionContext) WireOptValue {
+	var value WireOptValue
+	switch {
+	case o.WireRoleSet() != nil:
+		value = v.parseWireRoleSet(o.WireRoleSet())
+		value.Span = v.spanFromCtx(o.WireRoleSet())
+	case o.Expr() != nil:
+		value = v.parseWireOptionValue(o.Expr())
+		value.Span = v.spanFromCtx(o.Expr())
+	}
+
+	value.NameSpan = v.spanFromTok(o.ID().GetSymbol())
+	if o.Expr() == nil && o.WireRoleSet() == nil {
+		value.Span = value.NameSpan
+	}
+
+	return value
+}
+
+func (v *HirVisitor) parseWireRoleSet(ctx parser.IWireRoleSetContext) WireOptValue {
+	mode := ""
+	if id := ctx.ID(); id != nil {
+		mode = id.GetText()
+	} else if anyTok := ctx.ANY(); anyTok != nil {
+		mode = anyTok.GetText()
+	}
+
+	if (mode != "all" && mode != "any") || ctx.Expr() == nil {
+		return WireOptValue{}
+	}
+
+	arr, ok := v.Visit(ctx.Expr()).(*ArrayLiteral)
+	if !ok {
+		return WireOptValue{}
+	}
+
+	strs, ok := stringLiteralElems(arr)
+	if !ok {
+		return WireOptValue{}
+	}
+
+	return WireOptValue{Kind: WireOptRoleSet, Strs: strs, AllOf: mode == "all"}
+}
+
 func (v *HirVisitor) parseWireOptionValue(exprCtx parser.IExprContext) WireOptValue {
 	if exprCtx == nil {
 		return WireOptValue{}
 	}
 
-	res := v.Visit(exprCtx)
+	return wireOptionFromExpr(v.Visit(exprCtx))
+}
+
+func wireOptionFromExpr(res any) WireOptValue {
 	switch lit := res.(type) {
+	case *GroupedExpr:
+		return wireOptionFromExpr(lit.Expr)
+
 	case *LitString:
 		return WireOptValue{Kind: WireOptString, Str: lit.Value}
 
 	case *LitInt:
 		return WireOptValue{Kind: WireOptInt, Int: lit.Value}
 
+	case *UnaryExpr:
+		if inner, ok := lit.Expr.(*LitInt); ok && lit.Op == OpSub {
+			return WireOptValue{Kind: WireOptInt, Int: -inner.Value}
+		}
+
 	case *LitBool:
 		return WireOptValue{Kind: WireOptBool, Bool: lit.Value}
 
 	case *ArrayLiteral:
-		strs := make([]string, 0, len(lit.Elems))
-		for _, el := range lit.Elems {
-			if s, ok := el.(*LitString); ok {
-				strs = append(strs, s.Value)
-			}
+		strs, ok := stringLiteralElems(lit)
+		if !ok {
+			return WireOptValue{}
 		}
 
 		return WireOptValue{Kind: WireOptStringArray, Strs: strs}
+
+	case *MapLiteral:
+		if len(lit.Entries) != 1 {
+			return WireOptValue{}
+		}
+
+		mode := wireOptionMapKey(lit.Entries[0].Key)
+		if mode != "all" && mode != "any" {
+			return WireOptValue{}
+		}
+
+		arr, ok := lit.Entries[0].Value.(*ArrayLiteral)
+		if !ok {
+			return WireOptValue{}
+		}
+
+		strs, ok := stringLiteralElems(arr)
+		if !ok {
+			return WireOptValue{}
+		}
+
+		return WireOptValue{Kind: WireOptRoleSet, Strs: strs, AllOf: mode == "all"}
 	}
 
 	return WireOptValue{}
+}
+
+func stringLiteralElems(arr *ArrayLiteral) ([]string, bool) {
+	strs := make([]string, 0, len(arr.Elems))
+	for _, el := range arr.Elems {
+		s, ok := el.(*LitString)
+		if !ok {
+			return nil, false
+		}
+
+		strs = append(strs, s.Value)
+	}
+
+	return strs, true
+}
+
+func wireOptionMapKey(key Expr) string {
+	switch k := key.(type) {
+	case *VarRef:
+		return k.Ref.Name
+	case *LitString:
+		return k.Value
+	}
+
+	return ""
 }
 
 func (v *HirVisitor) VisitFuncDeclStmt(ctx *parser.FuncDeclStmtContext) any {

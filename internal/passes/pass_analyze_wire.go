@@ -38,25 +38,44 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	seen := map[endpoint]string{}
 
 	rulesets := map[string]map[string]ir.WireOptValue{}
+	options := newWireOptionValidator(pc)
 
 	for _, pkg := range pc.Pkgs {
 		for _, f := range pkg.Files {
 			for _, st := range f.Hir.Statements {
 				if rs, ok := st.(*ir.WireRulesetStmt); ok {
 					rulesets[rs.Name] = rs.Options
+					options.validate(rs.Options)
 				}
 			}
 		}
 	}
 
-	resolveRuleset := func(spec *ir.WireSpec, span diag.TextSpan) {
-		if spec == nil || spec.Ruleset == "" {
+	reportedGroupRulesets := map[string]bool{}
+	fillFromRuleset := func(spec *ir.WireSpec, name string, span diag.TextSpan, fromGroup bool) {
+		opts, ok := rulesets[name]
+		if !ok {
+			if fromGroup {
+				if reportedGroupRulesets[name] {
+					return
+				}
+
+				reportedGroupRulesets[name] = true
+			}
+
+			pc.Diag.Report(diag.ErrUnknownWireRuleset, span, name)
 			return
 		}
 
-		opts, ok := rulesets[spec.Ruleset]
-		if !ok {
-			pc.Diag.Report(diag.ErrUnknownWireRuleset, span, spec.Ruleset)
+		for k, v := range opts {
+			if _, has := spec.Options[k]; !has {
+				spec.Options[k] = v
+			}
+		}
+	}
+
+	resolveRuleset := func(spec *ir.WireSpec, span diag.TextSpan) {
+		if spec == nil {
 			return
 		}
 
@@ -64,10 +83,13 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 			spec.Options = map[string]ir.WireOptValue{}
 		}
 
-		for k, v := range opts {
-			if _, has := spec.Options[k]; !has {
-				spec.Options[k] = v
-			}
+		options.validate(spec.Options)
+		if spec.Ruleset != "" {
+			fillFromRuleset(spec, spec.Ruleset, span, false)
+		}
+
+		for _, name := range spec.GroupRulesets {
+			fillFromRuleset(spec, name, span, true)
 		}
 	}
 
@@ -830,9 +852,7 @@ func (p *PassAnalyzeWire) deriveRoute(pc *PassContext, pkg *ir.PackageContext, f
 		fn.Wire.RequireAuthN = v.Bool
 	}
 
-	if v, ok := fn.Wire.Options["authz"]; ok && v.Kind == ir.WireOptStringArray {
-		fn.Wire.RequiredRoles = v.Strs
-	}
+	fn.Wire.RequiredRoles, fn.Wire.RequireAllOf = requiredRoles(fn.Wire.Options)
 
 	overrideMethod := ""
 	overridePath := ""
@@ -924,9 +944,7 @@ func (p *PassAnalyzeWire) deriveVarRoute(pkg *ir.PackageContext, vd *ir.VarDeclS
 		vd.Wire.RequireAuthN = v.Bool
 	}
 
-	if v, ok := vd.Wire.Options["authz"]; ok && v.Kind == ir.WireOptStringArray {
-		vd.Wire.RequiredRoles = v.Strs
-	}
+	vd.Wire.RequiredRoles, vd.Wire.RequireAllOf = requiredRoles(vd.Wire.Options)
 
 	overrideMethod := "GET"
 	if m, ok := vd.Wire.Options["method"]; ok && m.Kind == ir.WireOptString {
@@ -955,6 +973,22 @@ func (p *PassAnalyzeWire) deriveVarRoute(pkg *ir.PackageContext, vd *ir.VarDeclS
 
 	parts = append(parts, resourceKebab)
 	vd.Wire.Path = strings.Join(parts, "/")
+}
+
+func requiredRoles(options map[string]ir.WireOptValue) ([]string, bool) {
+	v, ok := options["authz"]
+	if !ok {
+		return nil, false
+	}
+
+	switch v.Kind {
+	case ir.WireOptStringArray:
+		return v.Strs, false
+	case ir.WireOptRoleSet:
+		return v.Strs, v.AllOf
+	}
+
+	return nil, false
 }
 
 func classifyVerb(name string) (string, int, bool) {
