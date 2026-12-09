@@ -376,6 +376,16 @@ func (p *PassResolveTypeRefs) resolveStmts(tt *ir.TypeTable, stmts []ir.Stmt) {
 			p.resolveStmts(tt, ir.BlockStmts(s.Body))
 		case *ir.TestDeclStmt:
 			p.resolveStmts(tt, ir.BlockStmts(s.Body))
+		case *ir.GroupDeclStmt:
+			p.resolveStmts(tt, s.Body)
+		case *ir.SetupStmt:
+			p.resolveStmts(tt, ir.BlockStmts(s.Body))
+		case *ir.TeardownStmt:
+			p.resolveStmts(tt, ir.BlockStmts(s.Body))
+		case *ir.AsSessionStmt:
+			p.resolveStmts(tt, ir.BlockStmts(s.Body))
+		case *ir.AssertStmt:
+			p.resolveExpr(tt, s.Expr)
 		case *ir.GoStmt:
 			if s.Call != nil {
 				p.resolveExpr(tt, s.Call)
