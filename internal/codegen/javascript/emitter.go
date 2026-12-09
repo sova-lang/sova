@@ -63,11 +63,17 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 
 			for _, st := range file.Hir.Statements {
 				ext, ok := st.(*ir.ExternDeclStmt)
-				if !ok || ext.Module == nil || *ext.Module == "" {
+				if !ok {
 					continue
 				}
 
-				e.bindForModule(*ext.Module, ext.IsDefaultImport)
+				if ext.Module != nil && *ext.Module != "" {
+					e.bindForModule(*ext.Module, ext.IsDefaultImport)
+				}
+
+				if file.Hir.Side.Kind != ir.SideBackend {
+					e.bindFrontendSideModules(ext)
+				}
 			}
 		}
 	}

@@ -380,9 +380,15 @@ func (e *CodeEmitter) getNativeMapping(mapping *ir.ExternMapping, side ir.SideKi
 		if sideMapping, ok := mapping.Shared[side]; ok {
 			nativeCall := sideMapping.NativeFunc
 
-			if sideMapping.Module != nil {
+			if sideMapping.Module != nil && *sideMapping.Module != "" {
+				bind := e.bindForModule(*sideMapping.Module, false)
+				nativeCall = strings.ReplaceAll(nativeCall, "@mod", bind)
+				return qualifyModuleAlias(nativeCall, *sideMapping.Module, bind)
+			}
 
-				return nativeCall
+			if module != nil && *module != "" && strings.Contains(nativeCall, "@mod") {
+				bind := e.bindForModule(*module, isDefault)
+				nativeCall = strings.ReplaceAll(nativeCall, "@mod", bind)
 			}
 
 			return nativeCall
@@ -390,6 +396,33 @@ func (e *CodeEmitter) getNativeMapping(mapping *ir.ExternMapping, side ir.SideKi
 	}
 
 	return ""
+}
+
+func moduleAlias(module string) string {
+	core := module
+	if lastSlash := strings.LastIndex(core, "/"); lastSlash >= 0 {
+		core = core[lastSlash+1:]
+	}
+
+	return strings.TrimPrefix(core, "@")
+}
+
+func qualifyModuleAlias(nativeCall string, module string, bind string) string {
+	if !isDottedIdent(nativeCall) {
+		return nativeCall
+	}
+
+	alias := moduleAlias(module)
+	head, rest, hasRest := strings.Cut(nativeCall, ".")
+	if head != alias {
+		return nativeCall
+	}
+
+	if !hasRest {
+		return bind
+	}
+
+	return bind + "." + rest
 }
 
 func (e *CodeEmitter) buildNativeRef(nativeCall string) *jsgen.Statement {
@@ -438,6 +471,20 @@ func isDottedIdent(s string) bool {
 func (e *CodeEmitter) buildNativeCallWithArgs(nativeCall string, args []*jsgen.Statement) *jsgen.Statement {
 	ref := e.buildNativeRef(nativeCall)
 	return ref.Call(args...)
+}
+
+func (e *CodeEmitter) externConstructorName(ctx *codegen.EmitContext, typID ir.TypID) string {
+	ty, ok := ctx.Types.GetByID(typID)
+	if !ok || ty.Kind != ir.TK_Struct || !ty.Extern.IsExtern || ty.Struct.Name == "" {
+		return ""
+	}
+
+	if ty.Extern.Module == "" {
+		return ty.Struct.Name
+	}
+
+	bind := e.bindForModule(ty.Extern.Module, false)
+	return bind + "." + ty.Struct.Name
 }
 
 func typeOfSym(pkg *ir.PackageContext, sym ir.SymID) ir.TypID {
@@ -640,4 +687,28 @@ func (e *CodeEmitter) scanForTargetedBreaks(stmts []ir.Stmt, loopLevel int, curr
 	}
 
 	return false
+}
+
+func (e *CodeEmitter) bindFrontendSideModules(ext *ir.ExternDeclStmt) {
+	var mappings []*ir.ExternMapping
+	for _, fn := range ext.Funcs {
+		mappings = append(mappings, fn.Mapping)
+	}
+
+	for _, v := range ext.Vars {
+		mappings = append(mappings, v.Mapping)
+	}
+
+	for _, mapping := range mappings {
+		if mapping == nil || mapping.Shared == nil {
+			continue
+		}
+
+		sideMapping, ok := mapping.Shared[ir.SideFrontend]
+		if !ok || sideMapping.Module == nil || *sideMapping.Module == "" {
+			continue
+		}
+
+		e.bindForModule(*sideMapping.Module, false)
+	}
 }

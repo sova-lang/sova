@@ -560,6 +560,20 @@ func (e *CodeEmitter) buildChanInitExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 }
 
 func (e *CodeEmitter) buildNewExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.NewExpr) *jsgen.Statement {
+	if hostCtor := e.externConstructorName(ctx, x.GetType()); hostCtor != "" {
+		args := make([]*jsgen.Statement, 0, len(x.Args))
+		for _, arg := range x.Args {
+			if arg.Expr == nil {
+				args = append(args, jsgen.Raw("undefined"))
+				continue
+			}
+
+			args = append(args, e.buildExpr(ctx, pkg, f, arg.Expr))
+		}
+
+		return jsgen.Raw("new " + hostCtor).Call(args...)
+	}
+
 	typeName := symName(ctx, x.TypeName.Sym)
 	if x.CtorSym != 0 {
 		ctorName := symName(ctx, x.CtorSym)
