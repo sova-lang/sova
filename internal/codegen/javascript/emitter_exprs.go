@@ -53,6 +53,10 @@ func escapeJSTemplateText(s string) string {
 }
 
 func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, expr ir.Expr) *jsgen.Statement {
+	if name, ok := e.exprOverrides[expr]; ok {
+		return jsgen.Id(name)
+	}
+
 	switch x := expr.(type) {
 	case *ir.WhenExpr:
 		return e.buildWhenExpr(ctx, pkg, f, x)

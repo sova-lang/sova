@@ -234,7 +234,15 @@ func (e *CodeEmitter) emitJSAssertStmt(ctx *codegen.EmitContext, pkg *ir.Package
 	if bin, ok := s.Expr.(*ir.BinaryExpr); ok && jsIsComparisonOp(bin.Op) {
 		lhs := e.buildExpr(ctx, pkg, f, bin.Left)
 		rhs := e.buildExpr(ctx, pkg, f, bin.Right)
+		if e.exprOverrides == nil {
+			e.exprOverrides = map[ir.Expr]string{}
+		}
+
+		e.exprOverrides[bin.Left] = "__lhs"
+		e.exprOverrides[bin.Right] = "__rhs"
 		cond := e.buildExpr(ctx, pkg, f, s.Expr)
+		delete(e.exprOverrides, bin.Left)
+		delete(e.exprOverrides, bin.Right)
 		return jsgen.Raw("{ var __lhs = ").Add(lhs).
 			Add(jsgen.Raw("; var __rhs = ")).Add(rhs).
 			Add(jsgen.Raw("; if (!(")).Add(cond).Add(jsgen.Raw(fmt.Sprintf(")) __sovaJSTestRecordCompare(__t, %q, __lhs, __rhs, %q, ", source, location))).

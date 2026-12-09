@@ -39,6 +39,7 @@ type CodeEmitter struct {
 	composableDepth int
 	externImports   map[string]string
 	guardedSyms     map[ir.SymID]bool
+	exprOverrides   map[ir.Expr]string
 }
 
 func (e *CodeEmitter) Init(ctx *codegen.EmitContext) error {
@@ -864,6 +865,10 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 }
 
 func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, expr ir.Expr) *jen.Statement {
+	if name, ok := e.exprOverrides[expr]; ok {
+		return jen.Id(name)
+	}
+
 	switch x := expr.(type) {
 	case *ir.WhenExpr:
 		return e.buildWhenExpr(ctx, pkg, f, x)

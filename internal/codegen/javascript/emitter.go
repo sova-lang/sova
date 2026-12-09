@@ -28,6 +28,7 @@ type CodeEmitter struct {
 	composableDepth     int
 	inSyntheticCtor     bool
 	usesChanRuntime     bool
+	exprOverrides       map[ir.Expr]string
 }
 
 type moduleBind struct {
