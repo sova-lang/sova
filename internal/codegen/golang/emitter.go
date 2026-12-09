@@ -3067,7 +3067,7 @@ func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Gro
 		emitSessionsFreeFuncs(ctx, block)
 		emitTestHarness(ctx, block)
 	} else {
-		emitLegacyCookieHelpers(block)
+		emitStatelessCookieHelpers(ctx, block)
 	}
 }
 
@@ -3550,17 +3550,36 @@ func emitSessionStructAndMethods(block *jen.Group) {
 	))
 }
 
-func emitLegacyCookieHelpers(block *jen.Group) {
+func emitStatelessCookieHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+	emitSessionSecretHelpers(ctx, block)
+
 	block.Add(jen.Func().Id("__sovaTestBypassAuth").Params().Bool().Block(jen.Return(jen.False())))
 	block.Add(jen.Func().Id("__sovaFireOnRoomJoin").Params(jen.Id("s").Op("*").Id("fn____Session"), jen.Id("room").String()).Block())
 	block.Add(jen.Func().Id("__sovaFireOnRoomLeave").Params(jen.Id("s").Op("*").Id("fn____Session"), jen.Id("room").String()).Block())
+
+	block.Add(jen.Func().Id("__sovaSignSessionPayload").Params(jen.Id("payload").String()).String().Block(
+		jen.Id("mac").Op(":=").Qual("crypto/hmac", "New").Call(jen.Qual("crypto/sha256", "New"), jen.Id("__sovaSessionSecret").Call()),
+		jen.Id("mac").Dot("Write").Call(jen.Index().Byte().Parens(jen.Id("payload"))),
+		jen.Return(jen.Qual("encoding/base64", "RawURLEncoding").Dot("EncodeToString").Call(jen.Id("mac").Dot("Sum").Call(jen.Nil()))),
+	))
+
 	block.Add(jen.Func().Id("__sovaLoadSession").Params(jen.Id("r").Op("*").Qual("net/http", "Request")).Op("*").Id("fn____Session").Block(
 		jen.List(jen.Id("c"), jen.Id("err")).Op(":=").Id("r").Dot("Cookie").Call(jen.Lit("sova_session")),
 		jen.If(jen.Id("err").Op("!=").Nil()).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
-		jen.List(jen.Id("raw"), jen.Id("derr")).Op(":=").Qual("encoding/base64", "StdEncoding").Dot("DecodeString").Call(jen.Id("c").Dot("Value")),
+		jen.Id("dot").Op(":=").Qual("strings", "LastIndexByte").Call(jen.Id("c").Dot("Value"), jen.LitRune('.')),
+		jen.If(jen.Id("dot").Op("<=").Lit(0)).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
+		jen.Id("payload").Op(":=").Id("c").Dot("Value").Index(jen.Empty(), jen.Id("dot")),
+		jen.List(jen.Id("sig"), jen.Id("serr")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("c").Dot("Value").Index(jen.Id("dot").Op("+").Lit(1), jen.Empty())),
+		jen.List(jen.Id("expected"), jen.Id("_")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("__sovaSignSessionPayload").Call(jen.Id("payload"))),
+		jen.If(jen.Id("serr").Op("!=").Nil().Op("||").Op("!").Qual("crypto/hmac", "Equal").Call(jen.Id("sig"), jen.Id("expected"))).Block(
+			jen.Return(jen.Op("&").Id("fn____Session").Values()),
+		),
+		jen.List(jen.Id("raw"), jen.Id("derr")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("payload")),
 		jen.If(jen.Id("derr").Op("!=").Nil()).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
 		jen.Var().Id("s").Id("fn____Session"),
-		jen.Id("_").Op("=").Qual("encoding/json", "Unmarshal").Call(jen.Id("raw"), jen.Op("&").Id("s")),
+		jen.If(jen.Qual("encoding/json", "Unmarshal").Call(jen.Id("raw"), jen.Op("&").Id("s")).Op("!=").Nil()).Block(
+			jen.Return(jen.Op("&").Id("fn____Session").Values()),
+		),
 		jen.Return(jen.Op("&").Id("s")),
 	))
 
@@ -3569,9 +3588,10 @@ func emitLegacyCookieHelpers(block *jen.Group) {
 		jen.Id("s").Op("*").Id("fn____Session"),
 	).Block(
 		jen.List(jen.Id("raw"), jen.Id("_")).Op(":=").Qual("encoding/json", "Marshal").Call(jen.Id("s")),
+		jen.Id("payload").Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("EncodeToString").Call(jen.Id("raw")),
 		jen.Qual("net/http", "SetCookie").Call(jen.Id("w"), jen.Op("&").Qual("net/http", "Cookie").Values(jen.Dict{
 			jen.Id("Name"):     jen.Lit("sova_session"),
-			jen.Id("Value"):    jen.Qual("encoding/base64", "StdEncoding").Dot("EncodeToString").Call(jen.Id("raw")),
+			jen.Id("Value"):    jen.Id("payload").Op("+").Lit(".").Op("+").Id("__sovaSignSessionPayload").Call(jen.Id("payload")),
 			jen.Id("Path"):     jen.Lit("/"),
 			jen.Id("HttpOnly"): jen.True(),
 			jen.Id("SameSite"): jen.Qual("net/http", "SameSiteLaxMode"),
@@ -3579,15 +3599,8 @@ func emitLegacyCookieHelpers(block *jen.Group) {
 	))
 }
 
-func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+func emitSessionSecretHelpers(ctx *codegen.EmitContext, block *jen.Group) {
 	manifestSecret := manifestSessionSecret(ctx)
-
-	block.Add(jen.Var().Id("__sovaSessionRegistry").Op("=").Struct(
-		jen.Id("mu").Qual("sync", "RWMutex"),
-		jen.Id("m").Map(jen.String()).Op("*").Id("fn____Session"),
-	).Values(jen.Dict{
-		jen.Id("m"): jen.Map(jen.String()).Op("*").Id("fn____Session").Values(),
-	}))
 
 	block.Add(jen.Var().Id("__sovaSessionSecretCache").Index().Byte())
 
@@ -3607,6 +3620,17 @@ func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
 		jen.Id("__sovaSessionSecretCache").Op("=").Index().Byte().Parens(jen.Lit("sova-dev-session-secret-DO-NOT-USE-IN-PRODUCTION")),
 		jen.Return(jen.Id("__sovaSessionSecretCache")),
 	))
+}
+
+func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+	emitSessionSecretHelpers(ctx, block)
+
+	block.Add(jen.Var().Id("__sovaSessionRegistry").Op("=").Struct(
+		jen.Id("mu").Qual("sync", "RWMutex"),
+		jen.Id("m").Map(jen.String()).Op("*").Id("fn____Session"),
+	).Values(jen.Dict{
+		jen.Id("m"): jen.Map(jen.String()).Op("*").Id("fn____Session").Values(),
+	}))
 
 	block.Add(jen.Func().Id("__sovaSignSessionId").Params(jen.Id("id").String()).String().Block(
 		jen.Id("mac").Op(":=").Qual("crypto/hmac", "New").Call(jen.Qual("crypto/sha256", "New"), jen.Id("__sovaSessionSecret").Call()),
