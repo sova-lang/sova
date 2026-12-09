@@ -2789,6 +2789,10 @@ func (v *HirVisitor) VisitType(ctx *parser.TypeContext) any {
 		return v.Visit(ctx.FuncType()).(*TypeRef)
 	case ctx.CustomType() != nil:
 		return v.Visit(ctx.CustomType()).(*TypeRef)
+	case ctx.ChanType() != nil:
+		return v.Visit(ctx.ChanType()).(*TypeRef)
+	case ctx.WildcardType() != nil:
+		return v.Visit(ctx.WildcardType()).(*TypeRef)
 	default:
 		return &TypeRef{node: v.mkNode(ctx), Kind: TK_Tuple}
 	}
