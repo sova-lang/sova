@@ -85,6 +85,10 @@ func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext
 	case *ir.AssignmentExpr:
 		return e.buildAssignmentExpr(ctx, pkg, f, x)
 	case *ir.IndexExpr:
+		if ctx.Types.IsTypeOfKind(x.Expr.GetType(), ir.TK_PrimitiveString) {
+			return e.buildExpr(ctx, pkg, f, x.Expr).Dot("charCodeAt").Call(e.buildExpr(ctx, pkg, f, x.Index))
+		}
+
 		return e.buildExpr(ctx, pkg, f, x.Expr).Index(e.buildExpr(ctx, pkg, f, x.Index))
 	case *ir.SliceRangeExpr:
 		return e.buildSliceRangeExpr(ctx, pkg, f, x)
@@ -156,21 +160,95 @@ func (e *CodeEmitter) buildBinaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 
 	left := e.buildExpr(ctx, pkg, f, x.Left)
 	right := e.buildExpr(ctx, pkg, f, x.Right)
+	if x.Op == ir.OpDiv && jsIsIntegerType(ctx, x.Left.GetType()) && jsIsIntegerType(ctx, x.Right.GetType()) {
+		return jsTruncatedDivision(left, right)
+	}
+
 	return left.Op(string(x.Op)).Add(right)
 }
 
+func jsIsIntegerType(ctx *codegen.EmitContext, typ ir.TypID) bool {
+	t, ok := ctx.Types.GetByID(typ)
+	if !ok {
+		return false
+	}
+
+	return t.Kind == ir.TK_PrimitiveInt || t.Kind == ir.TK_PrimitiveByte
+}
+
+func jsFieldChainType(ctx *codegen.EmitContext, pkg *ir.PackageContext, receiver ir.SymID, fields []ir.FieldName) ir.TypID {
+	current := typeOfSym(pkg, receiver)
+	for _, field := range fields {
+		t, ok := ctx.Types.GetByID(current)
+		if ok && t.Kind == ir.TK_Option {
+			t, ok = ctx.Types.GetByID(t.ElemType)
+		}
+
+		if !ok || t.Kind != ir.TK_Struct {
+			return 0
+		}
+
+		next := ir.TypID(0)
+		for _, info := range t.Struct.Fields {
+			if info.Name == field.Name {
+				next = info.Type
+				break
+			}
+		}
+
+		if next == 0 {
+			return 0
+		}
+
+		current = next
+	}
+
+	return current
+}
+
+func jsElementType(ctx *codegen.EmitContext, container ir.TypID) ir.TypID {
+	t, ok := ctx.Types.GetByID(container)
+	if !ok {
+		return 0
+	}
+
+	switch t.Kind {
+	case ir.TK_Slice, ir.TK_Array:
+		return t.ElemType
+	case ir.TK_Map:
+		return t.ValueType
+	}
+
+	return 0
+}
+
+func jsTruncatedDivision(left, right *jsgen.Statement) *jsgen.Statement {
+	return jsgen.Id("Math").Dot("trunc").Call(left.Op("/").Add(right.Parens()))
+}
+
+func jsCompoundAssignment(ctx *codegen.EmitContext, op ir.Op, targetType ir.TypID, buildTarget func() *jsgen.Statement, value *jsgen.Statement) *jsgen.Statement {
+	if op == ir.OpDivEq && jsIsIntegerType(ctx, targetType) {
+		return buildTarget().Op("=").Add(jsTruncatedDivision(buildTarget(), value))
+	}
+
+	return buildTarget().Op(string(op)).Add(value)
+}
+
 func (e *CodeEmitter) buildAssignmentExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.AssignmentExpr) *jsgen.Statement {
-	var left *jsgen.Statement
-	if name, isMethod, ok := e.classMemberLookup(ctx, x.Left.Sym); ok && !isMethod {
-		left = jsgen.Raw("this.").Add(jsgen.Id(name))
-	} else if reactiveWireVarOriginalNameJS(ctx, x.Left.Sym) != "" {
-		left = jsgen.Id(symName(ctx, x.Left.Sym)).Dot("value")
-	} else {
-		left = jsgen.Id(symNameWithUnused(ctx, pkg, x.Left.Sym))
+	buildLeft := func() *jsgen.Statement {
+		if name, isMethod, ok := e.classMemberLookup(ctx, x.Left.Sym); ok && !isMethod {
+			return jsgen.Raw("this.").Add(jsgen.Id(name))
+		}
+
+		if reactiveWireVarOriginalNameJS(ctx, x.Left.Sym) != "" {
+			return jsgen.Id(symName(ctx, x.Left.Sym)).Dot("value")
+		}
+
+		return jsgen.Id(symNameWithUnused(ctx, pkg, x.Left.Sym))
 	}
 
 	right := e.buildExpr(ctx, pkg, f, x.Right)
-	return left.Op(string(x.Op)).Add(right)
+	return jsCompoundAssignment(ctx, x.Op, typeOfSym(pkg, x.Left.Sym), buildLeft, right)
 }
 
 func (e *CodeEmitter) buildSliceRangeExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.SliceRangeExpr) *jsgen.Statement {
@@ -401,18 +479,51 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 	}
 
 	callee := e.buildExpr(ctx, pkg, f, x.Callee)
-
-	var args []*jsgen.Statement
-	for _, arg := range x.Args {
-		args = append(args, e.buildExpr(ctx, pkg, f, arg.Expr))
+	if _, isLiteral := x.Callee.(*ir.FuncLitExpr); isLiteral {
+		callee = callee.Parens()
 	}
 
-	call := callee.Call(args...)
+	call := callee.Call(e.buildCallArgs(ctx, pkg, f, x.Callee.GetType(), x.Args)...)
 	if x.IsAsync {
 		return jsgen.Raw("await ").Add(call)
 	}
 
 	return call
+}
+
+func (e *CodeEmitter) buildCallArgs(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, calleeType ir.TypID, callArgs []ir.FuncCallArg) []*jsgen.Statement {
+	var params []*ir.FuncParam
+	if funcType, ok := ctx.Types.GetByID(calleeType); ok && funcType.Kind == ir.TK_Function {
+		params = funcType.Func.Params
+	}
+
+	return e.buildArgsWithDefaults(ctx, pkg, f, params, callArgs)
+}
+
+func (e *CodeEmitter) buildArgsWithDefaults(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, params []*ir.FuncParam, callArgs []ir.FuncCallArg) []*jsgen.Statement {
+	count := len(callArgs)
+	for i, param := range params {
+		if param == nil || param.IsVariadic || param.Default == nil {
+			continue
+		}
+
+		if (i >= len(callArgs) || callArgs[i].Expr == nil) && i+1 > count {
+			count = i + 1
+		}
+	}
+
+	args := make([]*jsgen.Statement, count)
+	for i := range args {
+		if i < len(callArgs) && callArgs[i].Expr != nil {
+			args[i] = e.buildExpr(ctx, pkg, f, callArgs[i].Expr)
+		} else if i < len(params) && params[i] != nil && params[i].Default != nil {
+			args[i] = e.buildExpr(ctx, pkg, f, params[i].Default)
+		} else {
+			args[i] = jsgen.Null()
+		}
+	}
+
+	return args
 }
 
 func (e *CodeEmitter) buildFuncLitExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.FuncLitExpr) *jsgen.Statement {
@@ -446,19 +557,13 @@ func (e *CodeEmitter) buildArrayLiteral(ctx *codegen.EmitContext, pkg *ir.Packag
 func (e *CodeEmitter) buildMapLiteral(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.MapLiteral) *jsgen.Statement {
 	var pairs []jsgen.KeyValue
 	for _, entry := range x.Entries {
-		keyStr := ""
-		switch k := entry.Key.(type) {
-		case *ir.LitString:
-			keyStr = k.Value
-		case *ir.LitInt:
-			keyStr = string(rune(k.Value))
-		case *ir.VarRef:
-			keyStr = symNameWithUnused(ctx, pkg, k.Ref.Sym)
-		default:
-			keyStr = "key"
+		value := e.buildExpr(ctx, pkg, f, entry.Value)
+		if key, ok := entry.Key.(*ir.LitString); ok {
+			pairs = append(pairs, jsgen.Kv(jsgen.Lit(key.Value).String(), value))
+			continue
 		}
 
-		pairs = append(pairs, jsgen.Kv(keyStr, e.buildExpr(ctx, pkg, f, entry.Value)))
+		pairs = append(pairs, jsgen.ComputedKv(e.buildExpr(ctx, pkg, f, entry.Key), value))
 	}
 
 	return jsgen.Object(pairs...)
@@ -515,34 +620,27 @@ func (e *CodeEmitter) buildComposableCallExpr(ctx *codegen.EmitContext, pkg *ir.
 	sb.WriteString(ctorCall.String())
 	sb.WriteString("; ")
 	for _, child := range x.Children {
-		if child.Expr == nil {
+		if child.Expr != nil {
+			childCode := e.buildExpr(ctx, pkg, f, child.Expr)
+			sb.WriteString("__c.children.push(")
+			sb.WriteString(childCode.String())
+			sb.WriteString("); ")
 			continue
 		}
 
-		childCode := e.buildExpr(ctx, pkg, f, child.Expr)
-		sb.WriteString("__c.children.push(")
-		sb.WriteString(childCode.String())
-		sb.WriteString("); ")
-	}
-
-	e.composableDepth++
-	for _, child := range x.Children {
 		if child.Stmt == nil {
 			continue
 		}
 
+		e.composableDepth++
 		stmtCode := e.buildStmtAsCode(ctx, pkg, f, child.Stmt)
-		if stmtCode == nil {
-			continue
-		}
-
-		if stmtStmt, ok := stmtCode.(*jsgen.Statement); ok {
+		e.composableDepth--
+		if stmtStmt, ok := stmtCode.(*jsgen.Statement); ok && stmtStmt != nil {
 			sb.WriteString(stmtStmt.String())
 			sb.WriteString("; ")
 		}
 	}
 
-	e.composableDepth--
 	sb.WriteString("return __c; })())")
 	return jsgen.Raw(sb.String())
 }
@@ -598,19 +696,23 @@ func (e *CodeEmitter) buildWhenExpr(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		return e.buildExpr(ctx, pkg, f, x.Default)
 	}
 
-	expr := e.buildExpr(ctx, pkg, f, x.Expr)
+	subjectIsPure := jsIsPureExpr(x.Expr)
+	buildSubject := func() *jsgen.Statement {
+		if subjectIsPure {
+			return e.buildExpr(ctx, pkg, f, x.Expr)
+		}
+
+		return jsgen.Id("__when")
+	}
 
 	result := e.buildExpr(ctx, pkg, f, x.Default)
-
 	for i := len(x.Cases) - 1; i >= 0; i-- {
 		c := x.Cases[i]
 		thenExpr := e.buildExpr(ctx, pkg, f, c.Then)
 
 		var cond *jsgen.Statement
 		for j, val := range c.Values {
-			valExpr := e.buildExpr(ctx, pkg, f, val)
-			comparison := expr.Op("===").Add(valExpr)
-
+			comparison := buildSubject().Op("===").Add(e.buildExpr(ctx, pkg, f, val).Parens())
 			if j == 0 {
 				cond = comparison
 			} else {
@@ -618,10 +720,32 @@ func (e *CodeEmitter) buildWhenExpr(ctx *codegen.EmitContext, pkg *ir.PackageCon
 			}
 		}
 
-		result = cond.Op("?").Add(thenExpr).Op(":").Add(result).Parens()
+		result = cond.Parens().Op("?").Add(thenExpr.Parens()).Op(":").Add(result).Parens()
 	}
 
-	return result
+	if subjectIsPure {
+		return result
+	}
+
+	subject := e.buildExpr(ctx, pkg, f, x.Expr)
+	if strings.Contains(result.Render(), "await") {
+		return jsgen.Raw("(await (async (__when) => ").Add(result).Add(jsgen.Raw(")(")).Add(subject).Add(jsgen.Raw("))"))
+	}
+
+	return jsgen.Raw("((__when) => ").Add(result).Add(jsgen.Raw(")(")).Add(subject).Add(jsgen.Raw(")"))
+}
+
+func jsIsPureExpr(expr ir.Expr) bool {
+	switch x := expr.(type) {
+	case *ir.LitInt, *ir.LitFloat, *ir.LitString, *ir.LitChar, *ir.LitBool, *ir.LitNone, *ir.VarRef:
+		return true
+	case *ir.GroupedExpr:
+		return jsIsPureExpr(x.Expr)
+	case *ir.FieldAccessExpr:
+		return jsIsPureExpr(x.Expr)
+	}
+
+	return false
 }
 
 func (e *CodeEmitter) buildAsExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.AsExpr) *jsgen.Statement {

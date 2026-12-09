@@ -130,7 +130,7 @@ func needsSemicolon(stmt *Statement) bool {
 
 	lastItem := stmt.items[len(stmt.items)-1]
 	switch t := lastItem.(type) {
-	case funcDecl, ifStmt, forStmt, whileStmt, comment, blockComment:
+	case funcDecl, ifStmt, forStmt, whileStmt, blockStmt, switchStmt, comment, blockComment:
 		return false
 	case rawText:
 
@@ -332,12 +332,17 @@ type SwitchBuilder struct {
 }
 
 type switchCase struct {
-	value *Statement
-	body  []Code
+	values []*Statement
+	body   []Code
 }
 
 func (s *SwitchBuilder) Case(value *Statement, body ...Code) *SwitchBuilder {
-	s.cases = append(s.cases, switchCase{value: value, body: body})
+	s.cases = append(s.cases, switchCase{values: []*Statement{value}, body: body})
+	return s
+}
+
+func (s *SwitchBuilder) CaseOf(values []*Statement, body ...Code) *SwitchBuilder {
+	s.cases = append(s.cases, switchCase{values: values, body: body})
 	return s
 }
 
@@ -346,6 +351,7 @@ func (s *SwitchBuilder) Default(body ...Code) *Statement {
 		expr:        s.expr,
 		cases:       s.cases,
 		defaultCase: body,
+		hasDefault:  true,
 	}}}
 }
 
@@ -360,34 +366,43 @@ type switchStmt struct {
 	expr        *Statement
 	cases       []switchCase
 	defaultCase []Code
+	hasDefault  bool
+}
+
+func renderSwitchBody(result string, body []Code, indent int, rec Recorder) string {
+	for _, stmt := range body {
+		if stmt != nil {
+			result += indentStr(indent)
+			recordCodePos(rec, len(result), stmt)
+			result += stmt.render(indent, rec) + ";\n"
+		}
+	}
+
+	return result
 }
 
 func (s switchStmt) render(indent int, rec Recorder) string {
 	result := "switch (" + s.expr.render(indent, rec) + ") {\n"
 
 	for _, c := range s.cases {
-		result += indentStr(indent) + "case " + c.value.render(indent, rec) + ":\n"
-		for _, stmt := range c.body {
-			if stmt != nil {
-				result += indentStr(indent + 1)
-				recordCodePos(rec, len(result), stmt)
-				result += stmt.render(indent+1, rec) + ";\n"
-			}
+		for _, value := range c.values {
+			result += indentStr(indent+1) + "case " + value.render(indent+1, rec) + ":\n"
 		}
+
+		result += indentStr(indent+1) + "{\n"
+		result = renderSwitchBody(result, c.body, indent+2, rec)
+		result += indentStr(indent+2) + "break;\n"
+		result += indentStr(indent+1) + "}\n"
 	}
 
-	if len(s.defaultCase) > 0 {
-		result += indentStr(indent) + "default:\n"
-		for _, stmt := range s.defaultCase {
-			if stmt != nil {
-				result += indentStr(indent + 1)
-				recordCodePos(rec, len(result), stmt)
-				result += stmt.render(indent+1, rec) + ";\n"
-			}
-		}
+	if s.hasDefault || len(s.defaultCase) > 0 {
+		result += indentStr(indent+1) + "default:\n"
+		result += indentStr(indent+1) + "{\n"
+		result = renderSwitchBody(result, s.defaultCase, indent+2, rec)
+		result += indentStr(indent+1) + "}\n"
 	}
 
-	result += indentStr(indent-1) + "}"
+	result += indentStr(indent) + "}"
 	return result
 }
 
