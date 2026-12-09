@@ -1369,6 +1369,16 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 			}
 
 		case *ir.MultiAssignmentStmt:
+			for _, target := range st.Targets {
+				if target.Name == nil {
+					continue
+				}
+
+				if sym, ok := pc.Pkg.Syms.GetByID(target.Name.Sym); ok && sym.IsConst() {
+					pc.Diag.Report(diag.ErrConstReassignment, target.Name.Span, target.Name.Name)
+				}
+			}
+
 			if len(st.Targets) == 1 && st.Targets[0].Name != nil && st.Targets[0].Name.Sym != 0 {
 				if tgtSym, ok := pc.Pkg.Syms.GetByID(st.Targets[0].Name.Sym); ok {
 					preTypeEmptyLiteralFromContext(pc.Types, st.Value, tgtSym.Typ)
@@ -1744,6 +1754,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 		}
 
 	case *ir.PrefixUnaryExpr:
+		p.checkConstMutation(pc, x.Expr)
 		t := p.synthesizeTypeFromExpr(pc, x.Expr)
 		if t != tt.PrimInt() && t != tt.PrimFloat() {
 			pc.Diag.Report(diag.ErrTypeMismatch, x.Span(), "int or float", typeName(pc, t))
@@ -1754,6 +1765,7 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 		return t
 
 	case *ir.PostfixUnaryExpr:
+		p.checkConstMutation(pc, x.Expr)
 		t := p.synthesizeTypeFromExpr(pc, x.Expr)
 		if t != tt.PrimInt() && t != tt.PrimFloat() {
 			pc.Diag.Report(diag.ErrTypeMismatch, x.Span(), "int or float", typeName(pc, t))
@@ -1888,6 +1900,10 @@ func (p *PassInferTypes) synthesizeTypeFromExpr(pc *PassContext, expr ir.Expr) i
 		leftSym, ok := sa.GetByID(x.Left.Sym)
 		if !ok {
 			return tt.TypError()
+		}
+
+		if leftSym.IsConst() {
+			pc.Diag.Report(diag.ErrConstReassignment, x.Left.Span, x.Left.Name)
 		}
 
 		preTypeEmptyLiteralFromContext(tt, x.Right, leftSym.Typ)
@@ -3993,6 +4009,17 @@ func (p *PassInferTypes) synthesizeFieldAccessExprType(pc *PassContext, x *ir.Fi
 
 	x.SetType(cur)
 	return cur
+}
+
+func (p *PassInferTypes) checkConstMutation(pc *PassContext, target ir.Expr) {
+	ref, ok := target.(*ir.VarRef)
+	if !ok {
+		return
+	}
+
+	if sym, ok := pc.Pkg.Syms.GetByID(ref.Ref.Sym); ok && sym.IsConst() {
+		pc.Diag.Report(diag.ErrConstReassignment, ref.Span(), ref.Ref.Name)
+	}
 }
 
 func (p *PassInferTypes) splitRangeStep(pc *PassContext, x *ir.RangeExpr) {
