@@ -105,6 +105,7 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	var frontendWires []*ir.FuncDeclStmt
 	var reactiveWireVars []*ir.VarDeclStmt
 	plainWireVars := map[ir.SymID]bool{}
+	backendWireSyms := map[ir.SymID]bool{}
 	sessionsFreeFuncNames := map[string]bool{
 		"all": true, "byId": true, "firstByUser": true, "allByUser": true,
 		"current": true, "broadcast": true,
@@ -138,6 +139,8 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 					if effSide == ir.SideFrontend {
 						needsManager = true
 						frontendWires = append(frontendWires, fn)
+					} else if fn.Name.Sym != 0 {
+						backendWireSyms[fn.Name.Sym] = true
 					}
 
 					p.resolveWireTransport(pc, fn, effSide)
@@ -214,7 +217,7 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 		}
 	}
 
-	if !needsManager && p.usesSessionOutsideWiredBodies(pc) {
+	if !needsManager && p.usesSessionOutsideWiredBodies(pc, backendWireSyms) {
 		needsManager = true
 	}
 
@@ -268,11 +271,24 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	return nil
 }
 
-func (p *PassAnalyzeWire) usesSessionOutsideWiredBodies(pc *PassContext) bool {
+func wireCalleeSym(callee ir.Expr) ir.SymID {
+	switch c := callee.(type) {
+	case *ir.VarRef:
+		return c.Ref.Sym
+	case *ir.FieldAccessExpr:
+		if len(c.Fields) == 1 {
+			return c.ResolvedSym
+		}
+	}
+
+	return 0
+}
+
+func (p *PassAnalyzeWire) usesSessionOutsideWiredBodies(pc *PassContext, backendWireSyms map[ir.SymID]bool) bool {
 	found := false
 	for _, pkg := range pc.Pkgs {
 		for _, f := range pkg.Files {
-			if f.Hir == nil || f.Hir.Side.Kind != ir.SideBackend {
+			if f.Hir == nil || (f.Hir.Side.Kind != ir.SideBackend && f.Hir.Side.Kind != ir.SideShared) {
 				continue
 			}
 
@@ -286,6 +302,11 @@ func (p *PassAnalyzeWire) usesSessionOutsideWiredBodies(pc *PassContext) bool {
 				case *ir.SessionExpr:
 					found = true
 					return ir.WalkStop
+				case *ir.FuncCallExpr:
+					if sym := wireCalleeSym(x.Callee); sym != 0 && backendWireSyms[sym] {
+						found = true
+						return ir.WalkStop
+					}
 				}
 
 				return ir.WalkContinue

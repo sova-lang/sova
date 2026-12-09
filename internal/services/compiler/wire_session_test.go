@@ -131,3 +131,34 @@ func main() {
 
 	requireContains(t, out.goSource, "output.go", "__sovaSessionRegistry", "__sovaCurrentSessionOrEmpty().User", "__session.User")
 }
+
+func TestBackendCallsToWiredFuncsInvokeTheImplementation(t *testing.T) {
+	out := compileWireSources(t, map[string]string{"app.sova": `package app on backend
+
+wire(authn: false) func ping(n: int): int {
+    return n + 1
+}
+
+wire(authn: false) func reset() {
+}
+
+wire(authn: false) func twice(n: int): int {
+    let a, _ = ping(n)
+    let b, st = ping(a)
+    if st == WireState.Ok {
+        return b
+    }
+    return 0
+}
+
+func main() {
+    let v, st = ping(1)
+    let _, rs = reset()
+    if st == WireState.Ok && rs == WireState.Ok {
+        println(v)
+    }
+}
+`})
+
+	requireContains(t, out.goSource, "output.go", "(__session, v__", "(__sovaCurrentSessionOrEmpty(), 1), WireStateOk}", "return []any{nil, WireStateOk}")
+}

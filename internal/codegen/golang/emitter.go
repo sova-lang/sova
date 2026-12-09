@@ -34,6 +34,7 @@ type CodeEmitter struct {
 	currentTypeDecl *ir.TypeDeclStmt
 	typeDecls       map[ir.TypID]*ir.TypeDeclStmt
 	wiredFuncs      []*ir.FuncDeclStmt
+	backendWires    map[ir.SymID]*ir.FuncDeclStmt
 	wiredVars       []*ir.VarDeclStmt
 	composableDepth int
 	externImports   map[string]string
@@ -46,10 +47,22 @@ func (e *CodeEmitter) Init(ctx *codegen.EmitContext) error {
 	e.typeDecls = map[ir.TypID]*ir.TypeDeclStmt{}
 
 	e.externImports = map[string]string{}
+	e.backendWires = map[ir.SymID]*ir.FuncDeclStmt{}
 
 	for _, pkg := range ctx.Pkgs {
 		for _, file := range pkg.Files {
 			for _, st := range file.Hir.Statements {
+				if fn, ok := st.(*ir.FuncDeclStmt); ok && fn.IsWired && fn.Name.Sym != 0 {
+					side := file.Hir.Side.Kind
+					if fn.Side != nil {
+						side = fn.Side.Kind
+					}
+
+					if side != ir.SideFrontend {
+						e.backendWires[fn.Name.Sym] = fn
+					}
+				}
+
 				if td, ok := st.(*ir.TypeDeclStmt); ok && td.Name.Sym != 0 {
 					if sym, ok := pkg.Syms.GetByID(td.Name.Sym); ok && sym.Typ != 0 {
 						e.typeDecls[sym.Typ] = td
@@ -1431,6 +1444,10 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 		}
 	}
 
+	if wired := e.backendWireCallee(x.Callee); wired != nil {
+		return e.buildBackendWireCall(ctx, wired, callee, args)
+	}
+
 	call := callee.Call(args...)
 	if funcTypeDef != nil && typeContainsTypeParam(ctx.Types, funcTypeDef.Func.ReturnType) {
 		if conv := convertErasedGenericReturn(ctx, pkg, funcTypeDef.Func.ReturnType, x.GetType(), call); conv != nil {
@@ -1439,6 +1456,46 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 	}
 
 	return call
+}
+
+func (e *CodeEmitter) backendWireCallee(callee ir.Expr) *ir.FuncDeclStmt {
+	var sym ir.SymID
+	switch c := callee.(type) {
+	case *ir.VarRef:
+		sym = c.Ref.Sym
+	case *ir.FieldAccessExpr:
+		if len(c.Fields) == 1 {
+			sym = c.ResolvedSym
+		}
+	}
+
+	if sym == 0 {
+		return nil
+	}
+
+	return e.backendWires[sym]
+}
+
+func (e *CodeEmitter) buildBackendWireCall(ctx *codegen.EmitContext, fn *ir.FuncDeclStmt, callee *jen.Statement, args []jen.Code) *jen.Statement {
+	callArgs := args
+	if funcTakesSessionParam(fn) {
+		session := jen.Id("__sovaCurrentSessionOrEmpty").Call()
+		if e.hasSessionParam() {
+			session = jen.Id("__session")
+		}
+
+		callArgs = append([]jen.Code{session}, args...)
+	}
+
+	call := callee.Call(callArgs...)
+	if fn.ReturnType != nil && fn.ReturnType.Typ != 0 && fn.ReturnType.Typ != ctx.Types.TypNone() {
+		return jen.Index().Any().Values(call, jen.Id("WireStateOk"))
+	}
+
+	return jen.Func().Params().Index().Any().Block(
+		call,
+		jen.Return(jen.Index().Any().Values(jen.Nil(), jen.Id("WireStateOk"))),
+	).Call()
 }
 
 func convertErasedGenericReturn(ctx *codegen.EmitContext, pkg *ir.PackageContext, erased, concrete ir.TypID, expr *jen.Statement) *jen.Statement {
