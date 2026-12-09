@@ -2341,7 +2341,7 @@ func qualifyComposableCallee(pc *PassContext, callee ir.Expr) ir.Expr {
 	}
 
 	field := access.Fields[0]
-	memberSym, ok := target.Scopes.LookupOnlyCurrent(target.Root, field.Name)
+	memberSym, ok := lookupPackageMember(pc, target, field.Name)
 	if !ok {
 		return callee
 	}
@@ -3909,7 +3909,7 @@ func (p *PassInferTypes) synthesizeFieldAccessExprType(pc *PassContext, x *ir.Fi
 				return tt.TypError()
 			}
 
-			memberSym, found := targetPkg.Scopes.LookupOnlyCurrent(targetPkg.Root, x.Fields[0].Name)
+			memberSym, found := lookupPackageMember(pc, targetPkg, x.Fields[0].Name)
 			if !found {
 				pc.Diag.Report(diag.ErrUndeclaredSymbol, x.Fields[0].Span, recvSym.PackagePath+"."+x.Fields[0].Name)
 				x.SetType(tt.TypError())

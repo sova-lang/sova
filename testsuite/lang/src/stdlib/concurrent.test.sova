@@ -1,0 +1,26 @@
+package langsuite/stdlib on test
+
+import "std/concurrent"
+
+test "qualified concurrent.after runs the callback" {
+    let done = chan<int>(1)
+    let cancel = concurrent.after(5, func() {
+        done.send(1)
+    })
+    let v, ok = done.recv()
+    cancel()
+    assert ok
+    assert v == 1
+}
+
+test "qualified concurrent.every returns a cancel handle" {
+    let stop = concurrent.every(60000, func() {})
+    stop()
+    assert true
+}
+
+test "builtin after still returns a channel" {
+    let timer = after(5)
+    let _, ok = timer.recv()
+    assert ok
+}

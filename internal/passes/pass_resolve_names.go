@@ -64,7 +64,7 @@ func (p *PassResolveNames) resolveViaUsing(pc *PassContext, name string) (*ir.Pa
 			continue
 		}
 
-		if sym, ok := target.Scopes.LookupOnlyCurrent(target.Root, name); ok {
+		if sym, ok := lookupPackageMember(pc, target, name); ok {
 			matches = append(matches, struct {
 				Pkg   *ir.PackageContext
 				Sym   ir.SymID
@@ -656,7 +656,7 @@ func resolveQualifiedMember(pc *PassContext, pkg *ir.PackageContext, scope ir.Sc
 		return 0, false
 	}
 
-	return target.Scopes.LookupOnlyCurrent(target.Root, name)
+	return lookupPackageMember(pc, target, name)
 }
 
 func (p *PassResolveNames) resolveNameRef(pc *PassContext, nameRef *ir.NameRef, start ir.ScopeID, pkg *ir.PackageContext) {
