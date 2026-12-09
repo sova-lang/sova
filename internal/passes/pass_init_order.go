@@ -91,6 +91,8 @@ func (p *PassInitOrder) Run(pc *PassContext) error {
 				add(s, InitExpr)
 			case *ir.WhileStmt:
 				add(s, InitWhile)
+			case *ir.ForStmt:
+				add(s, InitFor)
 			}
 		}
 	})
