@@ -300,6 +300,10 @@ func (v *BaseSovaVisitor) VisitComposableSwitchChild(ctx *ComposableSwitchChildC
 	return v.VisitChildren(ctx)
 }
 
+func (v *BaseSovaVisitor) VisitComposableChildStmt(ctx *ComposableChildStmtContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
 func (v *BaseSovaVisitor) VisitMethodName(ctx *MethodNameContext) interface{} {
 	return v.VisitChildren(ctx)
 }

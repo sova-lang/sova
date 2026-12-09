@@ -16,6 +16,8 @@ type HirVisitor struct {
 	diag      *diag.DiagnosticsBag
 	nodeAlloc *IdAlloc
 	tokens    *antlr.CommonTokenStream
+
+	composableFlowDepth int
 }
 
 func NewVisitor(filename string, nodeAlloc *IdAlloc, diag *diag.DiagnosticsBag) *HirVisitor {
@@ -453,6 +455,10 @@ func (v *HirVisitor) VisitStmt(ctx *parser.StmtContext) any {
 
 	if ex := ctx.ExprStmt(); ex != nil {
 		return v.Visit(ex)
+	}
+
+	if cs := ctx.ComposableChildStmt(); cs != nil {
+		return v.Visit(cs)
 	}
 
 	if is := ctx.IfStmt(); is != nil {
@@ -1952,7 +1958,12 @@ func (v *HirVisitor) VisitAssignmentTarget(ctx *parser.AssignmentTargetContext) 
 }
 
 func (v *HirVisitor) VisitCallExprStmt(ctx *parser.CallExprStmtContext) any {
-	call, ok := v.Visit(ctx.Expr()).(*FuncCallExpr)
+	expr := v.Visit(ctx.Expr())
+	if child, ok := expr.(Expr); ok && v.composableFlowDepth > 0 {
+		return &ExprStmt{node: v.mkNode(ctx), Expr: child}
+	}
+
+	call, ok := expr.(*FuncCallExpr)
 	if !ok {
 		v.diag.Report(diag.ErrNotAStatement, v.spanFromCtx(ctx))
 		call = &FuncCallExpr{node: v.mkNode(ctx)}
@@ -2507,37 +2518,61 @@ func (v *HirVisitor) buildGenericParamDecl(ctx parser.IGenericParamContext) Type
 	return decl
 }
 
+func (v *HirVisitor) VisitComposableChildStmt(ctx *parser.ComposableChildStmtContext) any {
+	cc := v.buildBareComposableCall(ctx, ctx.AllSoftId(), ctx.AllComposableChild())
+	if cc == nil || v.composableFlowDepth == 0 {
+		v.diag.Report(diag.ErrNotAStatement, v.spanFromCtx(ctx))
+		return &ExprStmt{node: v.mkNode(ctx), Expr: &FuncCallExpr{node: v.mkNode(ctx)}}
+	}
+
+	return &ExprStmt{node: v.mkNode(ctx), Expr: cc}
+}
+
+func (v *HirVisitor) buildBareComposableCall(ctx antlr.ParserRuleContext, ids []parser.ISoftIdContext, children []parser.IComposableChildContext) *ComposableCallExpr {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	var qualifier, calleeName string
+	var calleeSpan diag.TextSpan
+	if len(ids) >= 2 {
+		qualifier = ids[0].GetText()
+		calleeName, calleeSpan = v.softIdNameAndSpan(ids[1])
+	} else {
+		calleeName, calleeSpan = v.softIdNameAndSpan(ids[0])
+	}
+
+	cc := &ComposableCallExpr{
+		node:     v.mkNode(ctx),
+		exprBase: exprBase{},
+		Callee:   buildBareComposableCallee(v, ctx, qualifier, calleeName, calleeSpan),
+	}
+
+	for _, childCtx := range children {
+		child, ok := v.buildComposableChild(childCtx)
+		if !ok {
+			continue
+		}
+
+		cc.Children = append(cc.Children, child)
+	}
+
+	return cc
+}
+
+func (v *HirVisitor) visitComposableFlowStmt(ctx antlr.ParseTree) (Stmt, bool) {
+	v.composableFlowDepth++
+	defer func() { v.composableFlowDepth-- }()
+	st, ok := v.Visit(ctx).(Stmt)
+	return st, ok
+}
+
 func (v *HirVisitor) buildComposableChild(ctx parser.IComposableChildContext) (ComposableChild, bool) {
 	switch c := ctx.(type) {
 	case *parser.ComposableBareChildContext:
-		ids := c.AllSoftId()
-		if len(ids) == 0 {
+		cc := v.buildBareComposableCall(c, c.AllSoftId(), c.AllComposableChild())
+		if cc == nil {
 			return ComposableChild{}, false
-		}
-
-		var qualifier, calleeName string
-		var calleeSpan diag.TextSpan
-		if len(ids) >= 2 {
-			qualifier = ids[0].GetText()
-			calleeName, calleeSpan = v.softIdNameAndSpan(ids[1])
-		} else {
-			calleeName, calleeSpan = v.softIdNameAndSpan(ids[0])
-		}
-
-		callee := buildBareComposableCallee(v, c, qualifier, calleeName, calleeSpan)
-		cc := &ComposableCallExpr{
-			node:     v.mkNode(c),
-			exprBase: exprBase{},
-			Callee:   callee,
-		}
-
-		for _, childCtx := range c.AllComposableChild() {
-			child, ok := v.buildComposableChild(childCtx)
-			if !ok {
-				continue
-			}
-
-			cc.Children = append(cc.Children, child)
 		}
 
 		return ComposableChild{Kind: ComposableChildExpr, Expr: cc}, true
@@ -2551,28 +2586,28 @@ func (v *HirVisitor) buildComposableChild(ctx parser.IComposableChildContext) (C
 		return ComposableChild{}, false
 	case *parser.ComposableIfChildContext:
 		if s := c.IfStmt(); s != nil {
-			if st, ok := v.Visit(s).(Stmt); ok {
+			if st, ok := v.visitComposableFlowStmt(s); ok {
 				return ComposableChild{Kind: ComposableChildIf, Stmt: st}, true
 			}
 		}
 
 	case *parser.ComposableForChildContext:
 		if s := c.ForStmt(); s != nil {
-			if st, ok := v.Visit(s).(Stmt); ok {
+			if st, ok := v.visitComposableFlowStmt(s); ok {
 				return ComposableChild{Kind: ComposableChildFor, Stmt: st}, true
 			}
 		}
 
 	case *parser.ComposableWhileChildContext:
 		if s := c.WhileStmt(); s != nil {
-			if st, ok := v.Visit(s).(Stmt); ok {
+			if st, ok := v.visitComposableFlowStmt(s); ok {
 				return ComposableChild{Kind: ComposableChildWhile, Stmt: st}, true
 			}
 		}
 
 	case *parser.ComposableSwitchChildContext:
 		if s := c.SwitchStmt(); s != nil {
-			if st, ok := v.Visit(s).(Stmt); ok {
+			if st, ok := v.visitComposableFlowStmt(s); ok {
 				return ComposableChild{Kind: ComposableChildSwitch, Stmt: st}, true
 			}
 		}
@@ -2639,6 +2674,10 @@ func (v *HirVisitor) VisitNewInstanceExpr(ctx *parser.NewInstanceExprContext) an
 }
 
 func (v *HirVisitor) VisitFuncLiteralExpr(ctx *parser.FuncLiteralExprContext) any {
+	outerFlowDepth := v.composableFlowDepth
+	v.composableFlowDepth = 0
+	defer func() { v.composableFlowDepth = outerFlowDepth }()
+
 	fl := &FuncLitExpr{
 		node:     v.mkNode(ctx),
 		exprBase: exprBase{},

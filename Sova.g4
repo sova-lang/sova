@@ -78,6 +78,7 @@ stmt : block
      | deferStmt
      | selectStmt
      | synthDeclStmt
+     | composableChildStmt
      | exprStmt
      ;
 
@@ -179,6 +180,7 @@ composableChild : softId ('.' softId)? LBRACE composableChild* RBRACE   #Composa
                 | whileStmt                                     #ComposableWhileChild
                 | switchStmt                                    #ComposableSwitchChild
                 ;
+composableChildStmt : softId ('.' softId)? LBRACE composableChild* RBRACE;
 methodName : softId
            | 'op' opSymbol
            ;
@@ -473,4 +475,4 @@ SEMI : ';' -> skip;
 DOC_BLOCK_COMMENT : '/**' .*? '*/' -> channel(HIDDEN);
 MULTI_COMMENT : '/*' .*? '*/' -> skip;
 DOC_COMMENT : '///' ~[\r\n]* -> channel(HIDDEN);
-COMMENT : '//' ~[\r\n]* -> skip;
+COMMENT : '//' ~[\r\n]* -> skip;

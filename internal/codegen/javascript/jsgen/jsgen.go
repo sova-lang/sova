@@ -361,7 +361,7 @@ func BlockComment(text string) *Statement {
 }
 
 func indentStr(level int) string {
-	return strings.Repeat("\t", level)
+	return strings.Repeat("\t", max(level, 0))
 }
 
 func formatLiteral(v interface{}) string {

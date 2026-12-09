@@ -459,6 +459,12 @@ func (s *BaseSovaListener) EnterComposableSwitchChild(ctx *ComposableSwitchChild
 // ExitComposableSwitchChild is called when production ComposableSwitchChild is exited.
 func (s *BaseSovaListener) ExitComposableSwitchChild(ctx *ComposableSwitchChildContext) {}
 
+// EnterComposableChildStmt is called when production composableChildStmt is entered.
+func (s *BaseSovaListener) EnterComposableChildStmt(ctx *ComposableChildStmtContext) {}
+
+// ExitComposableChildStmt is called when production composableChildStmt is exited.
+func (s *BaseSovaListener) ExitComposableChildStmt(ctx *ComposableChildStmtContext) {}
+
 // EnterMethodName is called when production methodName is entered.
 func (s *BaseSovaListener) EnterMethodName(ctx *MethodNameContext) {}
 
