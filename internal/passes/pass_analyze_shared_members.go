@@ -75,7 +75,7 @@ func (p *PassAnalyzeSharedMembers) summariseType(pc *PassContext, td *ir.TypeDec
 		}
 
 		p.validateSignature(pc, td, m.Func)
-		p.validateSharedBody(pc, td, m.Func)
+		p.validateSharedBody(pc, td, m.Func, fileSide)
 		out.Methods = append(out.Methods, m)
 	}
 
@@ -85,7 +85,7 @@ func (p *PassAnalyzeSharedMembers) summariseType(pc *PassContext, td *ir.TypeDec
 		}
 
 		p.validateCtorSignature(pc, td, c)
-		p.validateSharedCtorBody(pc, td, c)
+		p.validateSharedCtorBody(pc, td, c, fileSide)
 		out.Ctors = append(out.Ctors, c)
 	}
 
@@ -124,21 +124,21 @@ func (p *PassAnalyzeSharedMembers) validateCtorSignature(pc *PassContext, td *ir
 	}
 }
 
-func (p *PassAnalyzeSharedMembers) validateSharedBody(pc *PassContext, td *ir.TypeDeclStmt, fn *ir.FuncDeclStmt) {
+func (p *PassAnalyzeSharedMembers) validateSharedBody(pc *PassContext, td *ir.TypeDeclStmt, fn *ir.FuncDeclStmt, fileSide ir.SideKind) {
 	if fn.Body == nil {
 		return
 	}
 
-	allowed := buildSharedAllowedSet(pc, td, fn.Params)
+	allowed := buildSharedAllowedSet(pc, td, fn.Params, fileSide)
 	p.walkSharedStmts(pc, td, fn.Name.Name, fn.Body.Stmts, allowed)
 }
 
-func (p *PassAnalyzeSharedMembers) validateSharedCtorBody(pc *PassContext, td *ir.TypeDeclStmt, c *ir.CtorDecl) {
+func (p *PassAnalyzeSharedMembers) validateSharedCtorBody(pc *PassContext, td *ir.TypeDeclStmt, c *ir.CtorDecl, fileSide ir.SideKind) {
 	if c.Body == nil {
 		return
 	}
 
-	allowed := buildSharedAllowedSet(pc, td, c.Params)
+	allowed := buildSharedAllowedSet(pc, td, c.Params, fileSide)
 	p.walkSharedStmts(pc, td, "new", c.Body.Stmts, allowed)
 }
 
@@ -150,7 +150,7 @@ type sharedAllowedSet struct {
 	allMethods    map[ir.SymID]string
 }
 
-func buildSharedAllowedSet(pc *PassContext, td *ir.TypeDeclStmt, params []*ir.FuncParam) *sharedAllowedSet {
+func buildSharedAllowedSet(pc *PassContext, td *ir.TypeDeclStmt, params []*ir.FuncParam, fileSide ir.SideKind) *sharedAllowedSet {
 	s := &sharedAllowedSet{
 		allowedSyms:   map[ir.SymID]bool{},
 		sharedFields:  map[ir.SymID]string{},
@@ -162,7 +162,7 @@ func buildSharedAllowedSet(pc *PassContext, td *ir.TypeDeclStmt, params []*ir.Fu
 	for _, fld := range td.Fields {
 		if fld.Name.Sym != 0 {
 			s.allFields[fld.Name.Sym] = fld.Name.Name
-			if fld.IsShared {
+			if fld.IsShared || fileSide == ir.SideShared {
 				s.sharedFields[fld.Name.Sym] = fld.Name.Name
 				s.allowedSyms[fld.Name.Sym] = true
 			}
@@ -175,7 +175,7 @@ func buildSharedAllowedSet(pc *PassContext, td *ir.TypeDeclStmt, params []*ir.Fu
 		}
 
 		s.allMethods[m.Func.Name.Sym] = m.Func.Name.Name
-		if m.IsShared {
+		if m.IsShared || fileSide == ir.SideShared {
 			s.sharedMethods[m.Func.Name.Sym] = m.Func.Name.Name
 			s.allowedSyms[m.Func.Name.Sym] = true
 		}
