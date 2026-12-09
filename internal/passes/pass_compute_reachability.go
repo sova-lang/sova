@@ -752,6 +752,13 @@ func (p *PassComputeReachability) markExpr(pc *PassContext, e ir.Expr) bool {
 		if p.markExpr(pc, x.Default) {
 			changed = true
 		}
+
+	case *ir.StringTemplateExpr:
+		for _, part := range x.Parts {
+			if part.Expr != nil && p.markExpr(pc, part.Expr) {
+				changed = true
+			}
+		}
 	}
 
 	return changed
