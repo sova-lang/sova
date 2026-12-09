@@ -47,21 +47,39 @@ func (p *PassBindDeclare) preRegisterTypes(pc *PassContext, f *ir.PreparsedFile)
 	for _, st := range f.Hir.Statements {
 		switch td := st.(type) {
 		case *ir.TypeDeclStmt:
-			pc.Types.StructOf(pkgPath, td.Name.Name, nil)
+			registerTypeParams(pc.Types, pc.Types.StructOf(pkgPath, td.Name.Name, nil), td.TypeParams)
 		case *ir.InterfaceDeclStmt:
-			pc.Types.InterfaceOf(pkgPath, td.Name.Name)
+			registerTypeParams(pc.Types, pc.Types.InterfaceOf(pkgPath, td.Name.Name), td.TypeParams)
 		case *ir.EnumDeclStmt:
 			pc.Types.EnumOf(pkgPath, td.Name.Name, nil, nil, true)
 		case *ir.ExternDeclStmt:
 			for _, t := range td.Types {
-				pc.Types.StructOf(pkgPath, t.Name.Name, nil)
+				registerTypeParams(pc.Types, pc.Types.StructOf(pkgPath, t.Name.Name, nil), t.TypeParams)
 			}
 
 			for _, iface := range td.Interfaces {
-				pc.Types.InterfaceOf(pkgPath, iface.Name.Name)
+				registerTypeParams(pc.Types, pc.Types.InterfaceOf(pkgPath, iface.Name.Name), iface.TypeParams)
 			}
 		}
 	}
+}
+
+func registerTypeParams(tt *ir.TypeTable, typ ir.TypID, params []ir.TypeParamDecl) {
+	if len(params) == 0 {
+		return
+	}
+
+	ty, ok := tt.GetByID(typ)
+	if !ok || len(ty.TypeParams) > 0 {
+		return
+	}
+
+	names := make([]string, len(params))
+	for i, param := range params {
+		names[i] = param.Name
+	}
+
+	ty.TypeParams = names
 }
 
 func (p *PassBindDeclare) validateExterns(pc *PassContext, f *ir.PreparsedFile) {

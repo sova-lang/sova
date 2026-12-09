@@ -194,6 +194,7 @@ type FieldAccessExpr struct {
 	Fields      []FieldName
 	ResolvedSym SymID
 	MethodSym   SymID
+	ErasedTyp   TypID
 }
 
 func (*FieldAccessExpr) exprNode() {}

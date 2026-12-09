@@ -279,6 +279,7 @@ func typeMemberCompletions(c *compiler.CompilerContext, typ ir.TypID, consumerSi
 	declSide := structTypeDeclSide(c, ty)
 	filterShared := consumerSide != ir.SideShared && declSide != ir.SideShared && consumerSide != declSide
 	var out []protocol.CompletionItem
+	instanceSub := c.TypeUniverse.InstanceSubstitution(typ)
 	switch ty.Kind {
 	case ir.TK_Struct:
 		for _, f := range ty.Struct.Fields {
@@ -286,13 +287,14 @@ func typeMemberCompletions(c *compiler.CompilerContext, typ ir.TypID, consumerSi
 				continue
 			}
 
+			fieldTyp := c.TypeUniverse.Substitute(f.Type, instanceSub)
 			item := protocol.CompletionItem{
 				Label:  f.Name,
 				Kind:   protocol.CompletionItemKindField,
-				Detail: f.Name + ": " + formatType(c.TypeUniverse, f.Type),
+				Detail: f.Name + ": " + formatType(c.TypeUniverse, fieldTyp),
 			}
 
-			setItemType(&item, f.Type)
+			setItemType(&item, fieldTyp)
 			out = append(out, item)
 		}
 
@@ -303,7 +305,7 @@ func typeMemberCompletions(c *compiler.CompilerContext, typ ir.TypID, consumerSi
 
 			label := m.Name
 			detail := label
-			if fnTy, ok := c.TypeUniverse.GetByID(m.FuncTyp); ok {
+			if fnTy, ok := c.TypeUniverse.GetByID(c.TypeUniverse.Substitute(m.FuncTyp, instanceSub)); ok {
 				detail = "func " + label + "(" + funcTypeParamList(c.TypeUniverse, fnTy) + ")"
 				if fnTy.Func.ReturnType != 0 {
 					detail += ": " + formatType(c.TypeUniverse, fnTy.Func.ReturnType)
