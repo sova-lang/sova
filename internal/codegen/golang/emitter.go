@@ -1,8 +1,12 @@
 package golang
 
 import (
+	"bytes"
 	_ "embed"
 	"fmt"
+	"go/format"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/dave/jennifer/jen"
+	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/imports"
 )
 
@@ -40,6 +45,7 @@ type CodeEmitter struct {
 	externImports   map[string]string
 	guardedSyms     map[ir.SymID]bool
 	exprOverrides   map[ir.Expr]string
+	requiredImports map[string]string
 }
 
 func (e *CodeEmitter) Init(ctx *codegen.EmitContext) error {
@@ -49,6 +55,7 @@ func (e *CodeEmitter) Init(ctx *codegen.EmitContext) error {
 	e.typeDecls = map[ir.TypID]*ir.TypeDeclStmt{}
 
 	e.externImports = map[string]string{}
+	e.requiredImports = map[string]string{}
 	e.backendWires = map[ir.SymID]*ir.FuncDeclStmt{}
 
 	for _, pkg := range ctx.Pkgs {
@@ -173,7 +180,7 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 		return err
 	}
 
-	rendered := fmt.Appendf(nil, "%#v", e.jf)
+	rendered := addMissingImports(fmt.Appendf(nil, "%#v", e.jf), e.requiredImports)
 	fixed, fixErr := imports.Process(ctx.OutPath, rendered, &imports.Options{
 		Comments:   true,
 		TabIndent:  true,
@@ -2774,9 +2781,59 @@ func (e *CodeEmitter) registerExternImport(modulePath string, nativeCall string)
 		aliasForRefs = lastPathSegment(modulePath)
 	}
 
-	for _, sym := range firstExportedRefs(nativeCall, aliasForRefs) {
-		e.jf.Add(jen.Var().Id("_").Op("=").Qual(modulePath, sym))
+	for _, ref := range allPackageRefs(nativeCall) {
+		if ref.alias == aliasForRefs {
+			e.requiredImports[modulePath] = aliasForRefs
+			break
+		}
 	}
+}
+
+func addMissingImports(src []byte, required map[string]string) []byte {
+	if len(required) == 0 {
+		return src
+	}
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, parser.ParseComments)
+	if err != nil {
+		return src
+	}
+
+	imported := map[string]bool{}
+	for _, spec := range file.Imports {
+		if path, err := strconv.Unquote(spec.Path.Value); err == nil {
+			imported[path] = true
+		}
+	}
+
+	paths := make([]string, 0, len(required))
+	for path := range required {
+		if !imported[path] {
+			paths = append(paths, path)
+		}
+	}
+
+	if len(paths) == 0 {
+		return src
+	}
+
+	sort.Strings(paths)
+	for _, path := range paths {
+		name := required[path]
+		if name == lastPathSegment(path) {
+			name = ""
+		}
+
+		astutil.AddNamedImport(fset, file, name, path)
+	}
+
+	var buf bytes.Buffer
+	if err := format.Node(&buf, fset, file); err != nil {
+		return src
+	}
+
+	return buf.Bytes()
 }
 
 func aliasFromBody(body string, modulePath string) string {
@@ -2890,67 +2947,6 @@ type packageCallRef struct {
 	sym   string
 }
 
-func allPackageCallRefs(body string) []packageCallRef {
-	out := []packageCallRef{}
-
-	if body == "" {
-		return out
-	}
-
-	i := 0
-	for i < len(body) {
-		if !isLetterOrUnderscoreByte(body[i]) {
-			i++
-			continue
-		}
-
-		start := i
-		for i < len(body) && isIdentRuneByte(body[i]) {
-			i++
-		}
-
-		if i >= len(body) || body[i] != '.' {
-			continue
-		}
-
-		j := i + 1
-		if j >= len(body) {
-			continue
-		}
-
-		if !(body[j] >= 'A' && body[j] <= 'Z') {
-			continue
-		}
-
-		k := j + 1
-		for k < len(body) && isIdentRuneByte(body[k]) {
-			k++
-		}
-
-		if k >= len(body) || body[k] != '(' {
-			continue
-		}
-
-		if start > 0 && body[start-1] == '.' {
-			continue
-		}
-
-		alias := body[start:i]
-		if isGoReservedOrCommonVar(alias) {
-			continue
-		}
-
-		identStart := body[start]
-		if !(identStart >= 'a' && identStart <= 'z') && identStart != '_' {
-			continue
-		}
-
-		out = append(out, packageCallRef{alias: alias, sym: body[j:k]})
-	}
-
-	return out
-}
-
 func isLetterOrUnderscoreByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
 }
@@ -2968,20 +2964,6 @@ func isGoReservedOrCommonVar(s string) bool {
 	}
 
 	return false
-}
-
-func firstExportedRefs(body string, alias string) []string {
-	if alias == "" || body == "" {
-		return nil
-	}
-
-	for _, ref := range allPackageCallRefs(body) {
-		if ref.alias == alias {
-			return []string{ref.sym}
-		}
-	}
-
-	return nil
 }
 
 func sharedSubsetTypeDeclGo(ctx *codegen.EmitContext, pkg *ir.PackageContext, td *ir.TypeDeclStmt) *ir.TypeDeclStmt {
