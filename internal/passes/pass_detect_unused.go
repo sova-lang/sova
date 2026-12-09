@@ -459,6 +459,22 @@ func (p *PassDetectUnused) trackUsageExpr(pc *PassContext, expr ir.Expr) {
 			}
 		}
 
+	case *ir.ComposableCallExpr:
+		p.trackUsageExpr(pc, e.Callee)
+		for _, arg := range e.Args {
+			p.trackUsageExpr(pc, arg.Expr)
+		}
+
+		for _, child := range e.Children {
+			if child.Expr != nil {
+				p.trackUsageExpr(pc, child.Expr)
+			}
+
+			if child.Stmt != nil {
+				p.trackUsage(pc, child.Stmt)
+			}
+		}
+
 	case *ir.NewExpr:
 		if sym, ok := pc.Pkg.Syms.GetByID(e.TypeName.Sym); ok {
 			sym.Flags &^= ir.SF_Unused

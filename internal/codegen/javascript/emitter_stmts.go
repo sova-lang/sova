@@ -96,20 +96,22 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 				}
 			}
 
-			target := jsgen.Id(recvName)
-			for _, fld := range s.Fields {
-				target = target.Dot(fld.Name)
+			buildTarget := func() *jsgen.Statement {
+				target := jsgen.Id(recvName)
+				for _, fld := range s.Fields {
+					target = target.Dot(fld.Name)
+				}
+
+				return target
 			}
 
-			e.jf.Add(target.Op(string(s.Op)).Add(e.buildExpr(ctx, pkg, f, s.Value)))
+			targetType := jsFieldChainType(ctx, pkg, s.Receiver.Sym, s.Fields)
+			e.jf.Add(jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, e.buildExpr(ctx, pkg, f, s.Value)))
 		}
 
 	case *ir.IndexAssignmentStmt:
 		if !topLevel {
-			recv := e.buildExpr(ctx, pkg, f, s.Receiver)
-			idx := e.buildExpr(ctx, pkg, f, s.Index)
-			rhs := e.buildExpr(ctx, pkg, f, s.Value)
-			e.jf.Add(recv.Index(idx).Op(string(s.Op)).Add(rhs))
+			e.jf.Add(e.buildIndexAssignment(ctx, pkg, f, s))
 		}
 
 	case *ir.IfStmt:
@@ -126,30 +128,12 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 
 	case *ir.BreakStmt:
 		if !topLevel {
-			if s.Depth > 1 {
-				label := e.getLoopLabel(s.Depth)
-				if label != "" {
-					e.jf.Add(jsgen.Break(label))
-				} else {
-					e.jf.Add(jsgen.Break())
-				}
-			} else {
-				e.jf.Add(jsgen.Break())
-			}
+			e.jf.Add(jsgen.Break(e.targetLoopLabel(s.Depth)))
 		}
 
 	case *ir.ContinueStmt:
 		if !topLevel {
-			if s.Depth > 1 {
-				label := e.getLoopLabel(s.Depth)
-				if label != "" {
-					e.jf.Add(jsgen.Continue(label))
-				} else {
-					e.jf.Add(jsgen.Continue())
-				}
-			} else {
-				e.jf.Add(jsgen.Continue())
-			}
+			e.jf.Add(jsgen.Continue(e.targetLoopLabel(s.Depth)))
 		}
 
 	case *ir.ForStmt:
@@ -163,6 +147,15 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 	default:
 		panic(fmt.Sprintf("javascript codegen: unhandled top-level statement type %T", st))
 	}
+}
+
+func (e *CodeEmitter) buildIndexAssignment(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.IndexAssignmentStmt) *jsgen.Statement {
+	buildTarget := func() *jsgen.Statement {
+		return e.buildExpr(ctx, pkg, f, s.Receiver).Index(e.buildExpr(ctx, pkg, f, s.Index))
+	}
+
+	targetType := jsElementType(ctx, s.Receiver.GetType())
+	return jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, e.buildExpr(ctx, pkg, f, s.Value))
 }
 
 func (e *CodeEmitter) emitVarDecl(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.VarDeclStmt, topLevel bool) {
@@ -590,7 +583,12 @@ func (e *CodeEmitter) buildSwitchStmt(ctx *codegen.EmitContext, pkg *ir.PackageC
 		}
 
 		if len(c.Values) > 0 {
-			switchBuilder.Case(e.buildExpr(ctx, pkg, f, c.Values[0]), caseBody...)
+			values := make([]*jsgen.Statement, len(c.Values))
+			for i, value := range c.Values {
+				values[i] = e.buildExpr(ctx, pkg, f, value)
+			}
+
+			switchBuilder.CaseOf(values, caseBody...)
 		}
 	}
 
@@ -639,7 +637,7 @@ func (e *CodeEmitter) emitGuardStmt(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		return
 	}
 
-	notCond := jsgen.Unary("!", e.buildExpr(ctx, pkg, f, s.Cond))
+	notCond := e.buildGuardFailCondition(ctx, pkg, f, s)
 
 	var guardBody []jsgen.Code
 	if len(s.Returns) == 0 {
@@ -656,6 +654,15 @@ func (e *CodeEmitter) emitGuardStmt(ctx *codegen.EmitContext, pkg *ir.PackageCon
 	}
 
 	e.jf.Add(jsgen.If(notCond).Block(guardBody...).ToStatement())
+}
+
+func (e *CodeEmitter) buildGuardFailCondition(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.GuardStmt) *jsgen.Statement {
+	cond := e.buildExpr(ctx, pkg, f, s.Cond)
+	if s.Cond.GetType() == ctx.Types.PrimBool() {
+		return jsgen.Unary("!", cond.Parens())
+	}
+
+	return cond.Parens().Op("==").Add(jsgen.Null()).Parens()
 }
 
 func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.ForStmt, topLevel bool) {
@@ -736,13 +743,13 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 			if inSecondVar != "" {
 				destructVars := jsForInDestructure(inFirstVar, inSecondVar)
 				loopStmt = jsgen.For(
-					jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr)),
+					jsgen.Const(destructVars).Op("of").Add(jsMapEntries(ctx, s.CondIn.IterExpr.GetType(), iterExpr)),
 					nil,
 					nil,
 				).Block(body...)
 			} else {
 				loopStmt = jsgen.For(
-					jsgen.Const(inFirstVar).Op("of").Add(jsgen.Id("Object").Dot("keys").Call(iterExpr)),
+					jsgen.Const(inFirstVar).Op("of").Add(jsMapKeys(ctx, s.CondIn.IterExpr.GetType(), iterExpr)),
 					nil,
 					nil,
 				).Block(body...)
@@ -772,6 +779,38 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 	}
 
 	e.jf.Add(loopStmt)
+}
+
+func jsMapKeyIsNumeric(ctx *codegen.EmitContext, mapType ir.TypID) bool {
+	t, ok := ctx.Types.GetByID(mapType)
+	if !ok || t.Kind != ir.TK_Map {
+		return false
+	}
+
+	key, ok := ctx.Types.GetByID(t.KeyType)
+	if !ok {
+		return false
+	}
+
+	return key.Kind == ir.TK_PrimitiveInt || key.Kind == ir.TK_PrimitiveByte || key.Kind == ir.TK_PrimitiveFloat
+}
+
+func jsMapEntries(ctx *codegen.EmitContext, mapType ir.TypID, mapExpr *jsgen.Statement) *jsgen.Statement {
+	entries := jsgen.Id("Object").Dot("entries").Call(mapExpr)
+	if jsMapKeyIsNumeric(ctx, mapType) {
+		return entries.Dot("map").Call(jsgen.Raw("([__k, __v]) => [Number(__k), __v]"))
+	}
+
+	return entries
+}
+
+func jsMapKeys(ctx *codegen.EmitContext, mapType ir.TypID, mapExpr *jsgen.Statement) *jsgen.Statement {
+	keys := jsgen.Id("Object").Dot("keys").Call(mapExpr)
+	if jsMapKeyIsNumeric(ctx, mapType) {
+		return keys.Dot("map").Call(jsgen.Id("Number"))
+	}
+
+	return keys
 }
 
 func (e *CodeEmitter) buildIterableLoop(ctx *codegen.EmitContext, s *ir.ForStmt, iterExpr *jsgen.Statement, inFirstVar, inSecondVar string, body []jsgen.Code) *jsgen.Statement {
@@ -880,9 +919,9 @@ func (e *CodeEmitter) buildForStmt(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		} else if isMap {
 			if inSecondVar != "" {
 				destructVars := jsForInDestructure(inFirstVar, inSecondVar)
-				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr)), nil, nil).Block(body...)
+				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsMapEntries(ctx, s.CondIn.IterExpr.GetType(), iterExpr)), nil, nil).Block(body...)
 			} else {
-				loopStmt = jsgen.For(jsgen.Const(inFirstVar).Op("of").Add(jsgen.Id("Object").Dot("keys").Call(iterExpr)), nil, nil).Block(body...)
+				loopStmt = jsgen.For(jsgen.Const(inFirstVar).Op("of").Add(jsMapKeys(ctx, s.CondIn.IterExpr.GetType(), iterExpr)), nil, nil).Block(body...)
 			}
 		} else {
 			if inSecondVar != "" {
@@ -1455,12 +1494,13 @@ func (e *CodeEmitter) buildStmtAsCode(ctx *codegen.EmitContext, pkg *ir.PackageC
 		return jsgen.DestructArray(kind, names, e.buildExpr(ctx, pkg, f, s.Init))
 
 	case *ir.BreakStmt:
-		return jsgen.Break()
+		return jsgen.Break(e.targetLoopLabel(s.Depth))
 
 	case *ir.ContinueStmt:
-		return jsgen.Continue()
+		return jsgen.Continue(e.targetLoopLabel(s.Depth))
+
 	case *ir.GuardStmt:
-		notCond := jsgen.Unary("!", e.buildExpr(ctx, pkg, f, s.Cond))
+		notCond := e.buildGuardFailCondition(ctx, pkg, f, s)
 
 		var guardBody []jsgen.Code
 		if len(s.Returns) == 0 {
@@ -1528,19 +1568,28 @@ func (e *CodeEmitter) buildStmtAsCode(ctx *codegen.EmitContext, pkg *ir.PackageC
 			}
 		}
 
-		target := jsgen.Id(recvName)
-		for _, fld := range s.Fields {
-			target = target.Dot(fld.Name)
+		buildTarget := func() *jsgen.Statement {
+			target := jsgen.Id(recvName)
+			for _, fld := range s.Fields {
+				target = target.Dot(fld.Name)
+			}
+
+			return target
 		}
 
-		return target.Op(string(s.Op)).Add(e.buildExpr(ctx, pkg, f, s.Value))
+		targetType := jsFieldChainType(ctx, pkg, s.Receiver.Sym, s.Fields)
+		return jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, e.buildExpr(ctx, pkg, f, s.Value))
 
 	case *ir.IndexAssignmentStmt:
-		recv := e.buildExpr(ctx, pkg, f, s.Receiver)
-		idx := e.buildExpr(ctx, pkg, f, s.Index)
-		rhs := e.buildExpr(ctx, pkg, f, s.Value)
-		return recv.Index(idx).Op(string(s.Op)).Add(rhs)
+		return e.buildIndexAssignment(ctx, pkg, f, s)
 
+	case *ir.BlockStmt:
+		var body []jsgen.Code
+		for _, inner := range s.Stmts {
+			body = append(body, e.buildStmtAsCode(ctx, pkg, f, inner))
+		}
+
+		return jsgen.BlockOf(body...)
 	case *ir.IfStmt:
 		return e.buildIfStmt(ctx, pkg, f, s)
 	case *ir.SwitchStmt:

@@ -8,6 +8,7 @@ import (
 	"sova/internal/codegen/javascript/jsgen"
 	"sova/internal/debug/sidecar"
 	"sova/internal/ir"
+	"strings"
 )
 
 type CodeEmitter struct {
@@ -95,6 +96,7 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 	}
 
 	e.jf.Add(jsgen.Raw(sovaReifyRuntime))
+	e.jf.Add(jsgen.Raw(sovaPrintRuntime))
 	e.jf.Add(jsgen.Raw(sovaWireClientRuntime))
 	if v, ok := ctx.Cache["needs_session_manager"].(bool); ok && v {
 		e.jf.Add(jsgen.Raw(sovaWSClientRuntime))
@@ -165,12 +167,39 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 		e.emitJSTestImplFuncs(ctx)
 	}
 
-	if e.mangledMainName != "" && !jsTestModeFromCache(ctx) {
-		e.jf.Add(jsgen.Comment("Call main function"))
-		if e.mainIsAsync {
-			e.jf.Add(jsgen.Raw(fmt.Sprintf("(async () => { await %s(); })()", e.mangledMainName)))
-		} else {
-			e.jf.Add(jsgen.Id(e.mangledMainName).Call())
+	initCode := e.buildInitPlan(ctx)
+	initIsAsync := false
+	for _, code := range initCode {
+		if strings.Contains(code.Render(), "await") {
+			initIsAsync = true
+			break
+		}
+	}
+
+	runMain := e.mangledMainName != "" && !jsTestModeFromCache(ctx)
+	if initIsAsync {
+		var body []jsgen.Code
+		for _, code := range initCode {
+			body = append(body, code)
+		}
+
+		if runMain {
+			body = append(body, jsgen.Raw(fmt.Sprintf("await %s()", e.mangledMainName)))
+		}
+
+		e.jf.Add(jsgen.Raw("(").Add(jsgen.Arrow().Async().Block(body...)).Add(jsgen.Raw(")()")))
+	} else {
+		for _, code := range initCode {
+			e.jf.Add(code)
+		}
+
+		if runMain {
+			e.jf.Add(jsgen.Comment("Call main function"))
+			if e.mainIsAsync {
+				e.jf.Add(jsgen.Raw(fmt.Sprintf("(async () => { await %s(); })()", e.mangledMainName)))
+			} else {
+				e.jf.Add(jsgen.Id(e.mangledMainName).Call())
+			}
 		}
 	}
 
@@ -211,4 +240,33 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 	}
 
 	return nil
+}
+
+func (e *CodeEmitter) buildInitPlan(ctx *codegen.EmitContext) []*jsgen.Statement {
+	emitted := make(map[*ir.File]bool)
+	for _, pkg := range ctx.Pkgs {
+		for _, file := range pkg.Files {
+			if file.Hir != nil && file.Hir.Side.Kind != ir.SideSynth {
+				emitted[file.Hir] = true
+			}
+		}
+	}
+
+	var codes []*jsgen.Statement
+	for _, entry := range ctx.InitPlan {
+		if entry == nil || entry.Stmt == nil || !emitted[entry.File] {
+			continue
+		}
+
+		if _, isReturn := entry.Stmt.(*ir.ReturnStmt); isReturn {
+			continue
+		}
+
+		code := e.buildStmtAsCode(ctx, entry.Pkg, entry.File, entry.Stmt)
+		if stmt, ok := code.(*jsgen.Statement); ok && stmt != nil {
+			codes = append(codes, withPosFromStmt(stmt, entry.Stmt))
+		}
+	}
+
+	return codes
 }

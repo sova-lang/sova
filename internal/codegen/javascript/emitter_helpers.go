@@ -624,6 +624,14 @@ func (e *CodeEmitter) getLoopLabel(depth int) string {
 	return e.loopLabels[idx]
 }
 
+func (e *CodeEmitter) targetLoopLabel(depth int) string {
+	if depth <= 1 {
+		return ""
+	}
+
+	return e.getLoopLabel(depth)
+}
+
 func (e *CodeEmitter) loopNeedsLabel(stmts []ir.Stmt, loopLevel int) bool {
 	return e.scanForTargetedBreaks(stmts, loopLevel, loopLevel)
 }

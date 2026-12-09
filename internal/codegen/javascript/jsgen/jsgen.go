@@ -137,12 +137,17 @@ func Object(pairs ...KeyValue) *Statement {
 }
 
 type KeyValue struct {
-	Key   string
-	Value *Statement
+	Key         string
+	ComputedKey *Statement
+	Value       *Statement
 }
 
 func Kv(key string, value *Statement) KeyValue {
 	return KeyValue{Key: key, Value: value}
+}
+
+func ComputedKv(key *Statement, value *Statement) KeyValue {
+	return KeyValue{ComputedKey: key, Value: value}
 }
 
 func Return(expr ...*Statement) *Statement {
@@ -199,6 +204,10 @@ func (f *ForStatement) Block(body ...Code) *Statement {
 		post: f.post,
 		body: f.body,
 	}}}
+}
+
+func BlockOf(body ...Code) *Statement {
+	return &Statement{items: []item{blockStmt{body: body}}}
 }
 
 func While(cond *Statement) *WhileStatement {
