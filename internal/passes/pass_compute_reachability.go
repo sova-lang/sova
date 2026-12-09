@@ -89,6 +89,10 @@ func (p *PassComputeReachability) traceIfReachable(pc *PassContext, st ir.Stmt) 
 					changed = true
 				}
 			}
+
+			if fld.Default != nil && p.markExpr(pc, fld.Default) {
+				changed = true
+			}
 		}
 
 		for _, m := range x.Methods {

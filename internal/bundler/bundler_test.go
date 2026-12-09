@@ -8,6 +8,57 @@ import (
 	"testing"
 )
 
+func TestBundleInPlaceResolvesBareImportsFromNodePaths(t *testing.T) {
+	dir := t.TempDir()
+	nodeModules := filepath.Join(dir, "node_modules")
+	pkgDir := filepath.Join(nodeModules, "tinypkg")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(`{"name":"tinypkg","main":"index.js"}`), 0o644); err != nil {
+		t.Fatalf("write package.json: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(pkgDir, "index.js"), []byte(`exports.shout = (s) => s.toUpperCase() + "!";`), 0o644); err != nil {
+		t.Fatalf("write index.js: %v", err)
+	}
+
+	outDir := filepath.Join(dir, ".output")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	entry := filepath.Join(outDir, "output.js")
+	if err := os.WriteFile(entry, []byte(`import * as __sova_mod_tinypkg from "tinypkg";
+console.log(__sova_mod_tinypkg.shout("hi"));
+`), 0o644); err != nil {
+		t.Fatalf("write entry: %v", err)
+	}
+
+	if err := BundleInPlace(entry, []string{nodeModules}); err != nil {
+		t.Fatalf("bundle in place: %v", err)
+	}
+
+	data, err := os.ReadFile(entry)
+	if err != nil {
+		t.Fatalf("read bundled entry: %v", err)
+	}
+
+	bundled := string(data)
+	if strings.Contains(bundled, `from "tinypkg"`) {
+		t.Fatalf("bare import should have been resolved:\n%s", bundled)
+	}
+
+	if !strings.Contains(bundled, "toUpperCase") {
+		t.Fatalf("bundled entry should inline the npm package:\n%s", bundled)
+	}
+
+	if _, err := os.Stat(entry + ".map"); err != nil {
+		t.Fatalf("bundled entry should have a linked source map: %v", err)
+	}
+}
+
 func TestBundlerProducesHashedEntryAndManifest(t *testing.T) {
 	dir := t.TempDir()
 	entry := filepath.Join(dir, "output.js")

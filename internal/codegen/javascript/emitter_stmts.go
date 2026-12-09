@@ -960,7 +960,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		}
 
 		if embedTy.Extern.IsExtern {
-			parentClass = embedTy.Struct.Name
+			parentClass = e.externConstructorName(ctx, embedSym.Typ)
 		} else {
 			parentClass = symName(ctx, ref.Sym)
 		}

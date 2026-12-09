@@ -49,24 +49,7 @@ func runBuild(cfg BuildConfig, targets []buildTarget, distDir string, stripDebug
 		return err
 	}
 
-	if npmResult != nil {
-		ents, _ := os.ReadDir(npmResult.BindingsRoot)
-		for _, ent := range ents {
-			if !ent.IsDir() {
-				continue
-			}
-
-			subDir := filepath.Join(npmResult.BindingsRoot, ent.Name())
-			_, subFiles, err := collectSources(BuildConfig{SourceDir: subDir, OutputDir: cfg.OutputDir})
-			if err != nil {
-				continue
-			}
-
-			for _, sf := range subFiles {
-				files = append(files, sourceFile{RelPath: filepath.Join(".sova-npm", ent.Name(), sf.RelPath), Content: sf.Content})
-			}
-		}
-	}
+	files = appendNPMBindingSources(files, npmResult, cfg.OutputDir)
 
 	termui.Step("compiling Sova sources")
 	c := compiler.New()
@@ -204,6 +187,31 @@ func runBuild(cfg BuildConfig, targets []buildTarget, distDir string, stripDebug
 	termui.Success("build done")
 	MaybeShowUpdateNotice()
 	return nil
+}
+
+func appendNPMBindingSources(files []sourceFile, npmResult *NPMResult, outputDir string) []sourceFile {
+	if npmResult == nil {
+		return files
+	}
+
+	entries, _ := os.ReadDir(npmResult.BindingsRoot)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		subDir := filepath.Join(npmResult.BindingsRoot, entry.Name())
+		_, subFiles, err := collectSources(BuildConfig{SourceDir: subDir, OutputDir: outputDir})
+		if err != nil {
+			continue
+		}
+
+		for _, sf := range subFiles {
+			files = append(files, sourceFile{RelPath: filepath.Join(".sova-npm", entry.Name(), sf.RelPath), Content: sf.Content})
+		}
+	}
+
+	return files
 }
 
 type buildTarget struct {
