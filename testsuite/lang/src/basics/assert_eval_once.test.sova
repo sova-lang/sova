@@ -1,0 +1,49 @@
+package langsuite/basics on test
+
+let assertCalls = 0
+
+func nextAssertCall(): int {
+    assertCalls += 1
+    return assertCalls
+}
+
+func assertCallLabel(): string {
+    assertCalls += 1
+    return "call"
+}
+
+func assertCallFlag(): bool {
+    assertCalls += 1
+    return true
+}
+
+test "assert evaluates the left operand once" {
+    assertCalls = 0
+    assert nextAssertCall() == 1
+    assert assertCalls == 1
+}
+
+test "assert evaluates the right operand once" {
+    assertCalls = 0
+    assert 1 == nextAssertCall()
+    assert assertCalls == 1
+}
+
+test "assert evaluates both operands once" {
+    assertCalls = 0
+    assert nextAssertCall() < nextAssertCall()
+    assert assertCalls == 2
+}
+
+test "assert evaluates string and bool operands once" {
+    assertCalls = 0
+    assert assertCallLabel() == "call"
+    assert assertCallFlag() == true
+    assert assertCalls == 2
+}
+
+test "assert evaluates a plain condition once" {
+    assertCalls = 0
+    assert assertCallFlag()
+    assert assertCalls == 1
+}

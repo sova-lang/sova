@@ -1,0 +1,29 @@
+package langsuite/basics on test
+
+func greet(greeting: string = "Hello", name: string = "World"): string {
+    return greeting + ", " + name
+}
+
+type Adder {
+    base: int = 1
+
+    func add(a: int, b: int = 10): int {
+        return this.base + a + b
+    }
+}
+
+test "default params are filled when omitted" {
+    assert greet() == "Hello, World"
+    assert greet("Hi") == "Hi, World"
+}
+
+test "default params with named args" {
+    assert greet(name: "Bob") == "Hello, Bob"
+    assert greet(name: "Ann", greeting: "Hey") == "Hey, Ann"
+}
+
+test "default params on methods" {
+    let a = new Adder()
+    assert a.add(2) == 13
+    assert a.add(2, 3) == 6
+}

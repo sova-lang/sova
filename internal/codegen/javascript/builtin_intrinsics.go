@@ -31,8 +31,10 @@ func lookupBuiltinIntrinsicJS(ctx *codegen.EmitContext, callee ir.Expr) string {
 
 func emitBuiltinIntrinsicCallJS(intrinsic string, args []*jsgen.Statement) *jsgen.Statement {
 	switch intrinsic {
-	case "print", "println":
-		return jsgen.Id("console").Dot("log").Call(args...)
+	case "print":
+		return jsgen.Id("__sovaPrint").Call(args...)
+	case "println":
+		return jsgen.Id("__sovaPrintln").Call(args...)
 	case "len":
 		if len(args) != 1 {
 			return nil

@@ -1,0 +1,43 @@
+package langbackend/codegen on test
+
+import "std/testing"
+
+enum Level {
+    Low,
+    High
+
+    func isHigh(): bool { return this == Level.High }
+}
+
+test "method on numeric enum value" {
+    assert Level.High.isHigh()
+    let l = Level.Low
+    assert !l.isHigh()
+}
+
+type Point {
+    x: int
+    y: int
+
+    func toString(): string { return "P(" + (this.x as string) + "," + (this.y as string) + ")" }
+}
+
+test "string concatenation uses toString" {
+    let p = new Point(x: 1, y: 2)
+    assert "pt=" + p == "pt=P(1,2)"
+}
+
+test "channel used only in select send case" {
+    let out = chan<int>(1)
+    let sent = false
+    select {
+        case out.send(5) => sent = true
+        default => sent = false
+    }
+    assert sent
+}
+
+test "std testing expectThrows builds on go" {
+    let threw = testing.expectThrows(func() {})
+    assert !threw
+}

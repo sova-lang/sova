@@ -47,21 +47,39 @@ func (p *PassBindDeclare) preRegisterTypes(pc *PassContext, f *ir.PreparsedFile)
 	for _, st := range f.Hir.Statements {
 		switch td := st.(type) {
 		case *ir.TypeDeclStmt:
-			pc.Types.StructOf(pkgPath, td.Name.Name, nil)
+			registerTypeParams(pc.Types, pc.Types.StructOf(pkgPath, td.Name.Name, nil), td.TypeParams)
 		case *ir.InterfaceDeclStmt:
-			pc.Types.InterfaceOf(pkgPath, td.Name.Name)
+			registerTypeParams(pc.Types, pc.Types.InterfaceOf(pkgPath, td.Name.Name), td.TypeParams)
 		case *ir.EnumDeclStmt:
 			pc.Types.EnumOf(pkgPath, td.Name.Name, nil, nil, true)
 		case *ir.ExternDeclStmt:
 			for _, t := range td.Types {
-				pc.Types.StructOf(pkgPath, t.Name.Name, nil)
+				registerTypeParams(pc.Types, pc.Types.StructOf(pkgPath, t.Name.Name, nil), t.TypeParams)
 			}
 
 			for _, iface := range td.Interfaces {
-				pc.Types.InterfaceOf(pkgPath, iface.Name.Name)
+				registerTypeParams(pc.Types, pc.Types.InterfaceOf(pkgPath, iface.Name.Name), iface.TypeParams)
 			}
 		}
 	}
+}
+
+func registerTypeParams(tt *ir.TypeTable, typ ir.TypID, params []ir.TypeParamDecl) {
+	if len(params) == 0 {
+		return
+	}
+
+	ty, ok := tt.GetByID(typ)
+	if !ok || len(ty.TypeParams) > 0 {
+		return
+	}
+
+	names := make([]string, len(params))
+	for i, param := range params {
+		names[i] = param.Name
+	}
+
+	ty.TypeParams = names
 }
 
 func (p *PassBindDeclare) validateExterns(pc *PassContext, f *ir.PreparsedFile) {
@@ -76,17 +94,31 @@ func (p *PassBindDeclare) validateExterns(pc *PassContext, f *ir.PreparsedFile) 
 		}
 
 		for _, fn := range ext.Funcs {
-			if fn.Mapping != nil && fn.Mapping.Simple != nil {
+			if !sharedMappingCoversBothSides(fn.Mapping) {
 				pc.Diag.Report(diag.ErrSharedExternRequiresBothSides, fn.Name.Span, fn.Name.Name)
 			}
 		}
 
 		for _, v := range ext.Vars {
-			if v.Mapping != nil && v.Mapping.Simple != nil {
+			if !sharedMappingCoversBothSides(v.Mapping) {
 				pc.Diag.Report(diag.ErrSharedExternRequiresBothSides, v.Name.Span, v.Name.Name)
 			}
 		}
 	}
+}
+
+func sharedMappingCoversBothSides(mapping *ir.ExternMapping) bool {
+	if mapping == nil {
+		return true
+	}
+
+	if mapping.Simple != nil {
+		return false
+	}
+
+	_, hasFrontend := mapping.Shared[ir.SideFrontend]
+	_, hasBackend := mapping.Shared[ir.SideBackend]
+	return hasFrontend && hasBackend
 }
 
 func (p *PassBindDeclare) bindAnnotations(pkg *ir.PackageContext, annos []ir.Annotation, scope ir.ScopeID) error {
@@ -153,6 +185,15 @@ func (p *PassBindDeclare) bindStmtScopes(pkg *ir.PackageContext, st ir.Stmt, sco
 				paramSym := pkg.Syms.NewSymbol(ir.SK_Variable, param.Name.Name, funcScope, 0, param.ID())
 				param.Name.Sym = paramSym
 				pkg.Scopes.DeclareSymbol(funcScope, param.Name.Name, paramSym, pkg.Syms)
+				for i := range param.Annotations {
+					if !isWireBindingAnnotation(param.Annotations[i].Name.Name) {
+						continue
+					}
+
+					if err := p.bindAnnotations(pkg, param.Annotations[i:i+1], scope); err != nil {
+						return err
+					}
+				}
 			}
 
 			return p.bindStmtScopes(pkg, st.Body, funcScope)

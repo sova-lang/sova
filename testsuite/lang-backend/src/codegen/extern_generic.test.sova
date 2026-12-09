@@ -1,0 +1,17 @@
+package langbackend/codegen on test
+
+extern {
+    func containsText(items: []string, value: string): bool = {
+        backend("slices"): "func(xs []string, v string) bool { return slices.Contains(xs, v) }"
+    }
+
+    func indexOfText(items: []string, value: string): int = {
+        backend("slices"): "func(xs []string, v string) int64 { return int64(slices.Index(xs, v)) }"
+    }
+}
+
+test "extern body calling a generic go function builds" {
+    assert containsText(["a", "b"], "b")
+    assert !containsText(["a"], "c")
+    assert indexOfText(["a", "b"], "b") == 1
+}

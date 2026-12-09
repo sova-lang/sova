@@ -36,7 +36,11 @@ func wireAccess(spec *ir.WireSpec) string {
 	}
 
 	if len(spec.RequiredRoles) > 0 {
-		parts = append(parts, "roles: "+strings.Join(spec.RequiredRoles, ", "))
+		if spec.RequireAllOf {
+			parts = append(parts, "roles (all of): "+strings.Join(spec.RequiredRoles, ", "))
+		} else {
+			parts = append(parts, "roles (any of): "+strings.Join(spec.RequiredRoles, ", "))
+		}
 	}
 
 	if spec.Ruleset != "" {

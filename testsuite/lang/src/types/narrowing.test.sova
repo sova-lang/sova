@@ -1,0 +1,74 @@
+package langsuite/types on test
+
+func narrowedReturn(v: option<int>): int {
+    if v != none {
+        return v + 1
+    }
+    return 0
+}
+
+func narrowedArithmetic(v: option<int>): int {
+    if v != none {
+        let doubled = v * 2
+        return doubled + v
+    }
+    return -1
+}
+
+func narrowedElse(v: option<int>): int {
+    if v == none {
+        return -1
+    } else {
+        return v * 3
+    }
+}
+
+func narrowedAfterGuard(v: option<int>): int {
+    guard v return 0
+    return v + 10
+}
+
+func unwrapAfterGuard(v: option<int>): int {
+    guard v return 0
+    return v! + 20
+}
+
+func narrowedInClosure(v: option<int>): int {
+    if v != none {
+        let f = func(): int { return v + 1 }
+        return f()
+    }
+    return 0
+}
+
+test "narrowed option in return" {
+    let some: option<int> = 4
+    let empty: option<int> = none
+    assert narrowedReturn(some) == 5
+    assert narrowedReturn(empty) == 0
+}
+
+test "narrowed option in arithmetic" {
+    let some: option<int> = 3
+    assert narrowedArithmetic(some) == 9
+}
+
+test "narrowed option in else branch" {
+    let some: option<int> = 2
+    let empty: option<int> = none
+    assert narrowedElse(some) == 6
+    assert narrowedElse(empty) == -1
+}
+
+test "narrowed option after guard" {
+    let some: option<int> = 1
+    let empty: option<int> = none
+    assert narrowedAfterGuard(some) == 11
+    assert narrowedAfterGuard(empty) == 0
+    assert unwrapAfterGuard(some) == 21
+}
+
+test "narrowed option captured by closure" {
+    let some: option<int> = 6
+    assert narrowedInClosure(some) == 7
+}

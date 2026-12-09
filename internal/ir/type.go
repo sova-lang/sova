@@ -57,6 +57,9 @@ type Type struct {
 
 	ParamName  string
 	TypeParams []string
+
+	GenericBase TypID
+	TypeArgs    []TypID
 }
 
 type ExternInfo struct {
@@ -215,6 +218,21 @@ func TupleType(fields ...TupleField) *Type {
 	return ty
 }
 
+// TupleFieldIndex returns the position of the named field in a tuple type, or -1 when the tuple has no field with that name.
+func TupleFieldIndex(ty *Type, name string) int {
+	if ty == nil || ty.Kind != TK_Tuple || name == "" {
+		return -1
+	}
+
+	for i, field := range ty.Fields {
+		if field.Name == name {
+			return i
+		}
+	}
+
+	return -1
+}
+
 type TupleField struct {
 	Name string
 	Type TypID
@@ -328,12 +346,20 @@ func (t *TypeTable) DeclareType(typ *Type) TypID {
 
 func (t *TypeTable) GetByID(id TypID) (*Type, bool) {
 	typ, exists := t.byID[id]
+	if exists && typ.GenericBase != 0 {
+		t.refreshInstance(typ)
+	}
+
 	return typ, exists
 }
 
 func (t *TypeTable) All() []*Type {
 	out := make([]*Type, 0, len(t.byID))
 	for _, ty := range t.byID {
+		if ty.GenericBase != 0 {
+			continue
+		}
+
 		out = append(out, ty)
 	}
 
@@ -557,9 +583,9 @@ func generateTypeKey(typ *Type) TypeKey {
 	case TK_Enum:
 		return TypeKey(fmt.Sprintf("enum:%s:%s", typ.PackagePath, typ.Enum.Name))
 	case TK_Struct:
-		return TypeKey(fmt.Sprintf("struct:%s:%s", typ.PackagePath, typ.Struct.Name))
+		return TypeKey(fmt.Sprintf("struct:%s:%s%s", typ.PackagePath, typ.Struct.Name, typeArgsKey(typ.TypeArgs)))
 	case TK_Interface:
-		return TypeKey(fmt.Sprintf("interface:%s:%s", typ.PackagePath, typ.Interface.Name))
+		return TypeKey(fmt.Sprintf("interface:%s:%s%s", typ.PackagePath, typ.Interface.Name, typeArgsKey(typ.TypeArgs)))
 	default:
 		panic(fmt.Sprintf("unknown type kind: %d", typ.Kind))
 	}

@@ -57,6 +57,10 @@ func (p *PassMangle) Run(pc *PassContext) error {
 			mangledName = pc.Names.RandName(p.getManglePrefix(sym.Kind))
 		}
 
+		if wireStateSyms, ok := pc.Cache[WireStateSymsCacheKey].(map[ir.SymID]bool); ok && wireStateSyms[id] {
+			mangledName = "WireState"
+		}
+
 		pc.Names.Add(id, sym.Name, mangledName)
 	}
 

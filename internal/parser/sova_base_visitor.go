@@ -156,6 +156,10 @@ func (v *BaseSovaVisitor) VisitWireOption(ctx *WireOptionContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 
+func (v *BaseSovaVisitor) VisitWireRoleSet(ctx *WireRoleSetContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
 func (v *BaseSovaVisitor) VisitFuncParamList(ctx *FuncParamListContext) interface{} {
 	return v.VisitChildren(ctx)
 }
@@ -297,6 +301,10 @@ func (v *BaseSovaVisitor) VisitComposableWhileChild(ctx *ComposableWhileChildCon
 }
 
 func (v *BaseSovaVisitor) VisitComposableSwitchChild(ctx *ComposableSwitchChildContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseSovaVisitor) VisitComposableChildStmt(ctx *ComposableChildStmtContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 
@@ -657,6 +665,14 @@ func (v *BaseSovaVisitor) VisitUnaryOp(ctx *UnaryOpContext) interface{} {
 }
 
 func (v *BaseSovaVisitor) VisitAssignmentOp(ctx *AssignmentOpContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseSovaVisitor) VisitShiftRightOp(ctx *ShiftRightOpContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseSovaVisitor) VisitShiftRightAssignOp(ctx *ShiftRightAssignOpContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 

@@ -1,8 +1,12 @@
 package golang
 
 import (
+	"bytes"
 	_ "embed"
 	"fmt"
+	"go/format"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/dave/jennifer/jen"
+	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/imports"
 )
 
@@ -34,9 +39,13 @@ type CodeEmitter struct {
 	currentTypeDecl *ir.TypeDeclStmt
 	typeDecls       map[ir.TypID]*ir.TypeDeclStmt
 	wiredFuncs      []*ir.FuncDeclStmt
+	backendWires    map[ir.SymID]*ir.FuncDeclStmt
 	wiredVars       []*ir.VarDeclStmt
 	composableDepth int
 	externImports   map[string]string
+	guardedSyms     map[ir.SymID]bool
+	exprOverrides   map[ir.Expr]string
+	requiredImports map[string]string
 }
 
 func (e *CodeEmitter) Init(ctx *codegen.EmitContext) error {
@@ -46,10 +55,23 @@ func (e *CodeEmitter) Init(ctx *codegen.EmitContext) error {
 	e.typeDecls = map[ir.TypID]*ir.TypeDeclStmt{}
 
 	e.externImports = map[string]string{}
+	e.requiredImports = map[string]string{}
+	e.backendWires = map[ir.SymID]*ir.FuncDeclStmt{}
 
 	for _, pkg := range ctx.Pkgs {
 		for _, file := range pkg.Files {
 			for _, st := range file.Hir.Statements {
+				if fn, ok := st.(*ir.FuncDeclStmt); ok && fn.IsWired && fn.Name.Sym != 0 {
+					side := file.Hir.Side.Kind
+					if fn.Side != nil {
+						side = fn.Side.Kind
+					}
+
+					if side != ir.SideFrontend {
+						e.backendWires[fn.Name.Sym] = fn
+					}
+				}
+
 				if td, ok := st.(*ir.TypeDeclStmt); ok && td.Name.Sym != 0 {
 					if sym, ok := pkg.Syms.GetByID(td.Name.Sym); ok && sym.Typ != 0 {
 						e.typeDecls[sym.Typ] = td
@@ -69,6 +91,7 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 
 		emitSovaErrorType(block)
 		emitSovaAnyIndex(block)
+		emitSovaPrintable(block)
 
 		if !testMode {
 			emitTestHarnessStubs(block)
@@ -78,6 +101,8 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 		hasHTTPImport := findTypeSymbolAcrossPkgs(ctx, nil, "std/http", "Request") != 0
 		if hasWire || testMode || hasHTTPImport {
 			e.emitWireStateDecl(ctx, block)
+		} else {
+			emitWireStateEnum(block)
 		}
 
 		if testMode {
@@ -158,7 +183,7 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 		return err
 	}
 
-	rendered := fmt.Appendf(nil, "%#v", e.jf)
+	rendered := addMissingImports(fmt.Appendf(nil, "%#v", e.jf), e.requiredImports)
 	fixed, fixErr := imports.Process(ctx.OutPath, rendered, &imports.Options{
 		Comments:   true,
 		TabIndent:  true,
@@ -215,7 +240,7 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 		}
 	}
 
-	if needsGoModTidy(ctx) {
+	if needsGoModTidy(ctx) || hasThirdPartyImports(rendered) {
 		if err := goModTidy(outDir); err != nil {
 			return fmt.Errorf("go mod tidy in %s: %w", outDir, err)
 		}
@@ -458,7 +483,7 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 			methodName := symName(ctx, sig.Name.Sym)
 			params := make([]jen.Code, len(sig.Params))
 			for i, param := range sig.Params {
-				params[i] = typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+				params[i] = goParamType(ctx, pkg, ctx.Types, param)
 			}
 
 			method := jen.Id(methodName).Params(params...)
@@ -520,21 +545,25 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 				target = target.Dot(goExportedName(fld.Name))
 			}
 
-			rhs := e.buildExpr(ctx, pkg, f, s.Value)
+			var rhs jen.Code = e.buildExpr(ctx, pkg, f, s.Value)
+			erasedTarget, concreteTarget := fieldAssignmentTargetTypes(ctx, pkg, s)
 			if s.Op == ir.OpAssign && s.Value != nil {
-				targetTyp := fieldAssignmentTargetType(ctx, pkg, s)
-				srcTyp := s.Value.GetType()
-				if targetTyp != 0 && srcTyp != 0 {
-					if targetTy, ok := ctx.Types.GetByID(targetTyp); ok && targetTy.Kind == ir.TK_Option {
-						if srcTy, ok2 := ctx.Types.GetByID(srcTyp); ok2 && srcTy.Kind != ir.TK_Option && srcTy.Kind != ir.TK_PrimitiveNone {
-							tempVar := e.hk.NewTemp()
-							rhs = jen.Func().Params().Op("*").Add(typeToGoWithContext(ctx, pkg, ctx.Types, targetTy.ElemType)).Block(
-								jen.Var().Id(tempVar).Add(typeToGoWithContext(ctx, pkg, ctx.Types, targetTy.ElemType)).Op("=").Add(rhs),
-								jen.Return(jen.Op("&").Id(tempVar)),
-							).Call()
-						}
-					}
+				rhs = e.coerceValue(ctx, pkg, erasedTarget, s.Value.GetType(), rhs)
+				if typeContainsTypeParam(ctx.Types, erasedTarget) {
+					rhs = wrapPrimitiveForAny(ctx, s.Value, rhs)
 				}
+			}
+
+			if s.Op != ir.OpAssign && ctx.Types.IsTypeOfKind(erasedTarget, ir.TK_TypeParam) && !typeContainsTypeParam(ctx.Types, concreteTarget) {
+				goType := typeToGoWithContext(ctx, pkg, ctx.Types, concreteTarget)
+				current := jen.Id(recvName)
+				for _, fld := range s.Fields {
+					current = current.Dot(goExportedName(fld.Name))
+				}
+
+				current = current.Assert(goType)
+				op := string(s.Op[:len(s.Op)-1])
+				return target.Op("=").Parens(goType).Call(jen.Add(current).Op(op).Parens(rhs))
 			}
 
 			return target.Op(string(s.Op)).Add(rhs)
@@ -545,9 +574,19 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 		}
 
 		e.withStmt(block, func() jen.Code {
-			recv := e.buildExpr(ctx, pkg, f, s.Receiver)
+			var recv *jen.Statement
+			if fa, ok := s.Receiver.(*ir.FieldAccessExpr); ok {
+				recv = e.buildFieldAccessChain(ctx, pkg, f, fa, false)
+			} else {
+				recv = e.buildExpr(ctx, pkg, f, s.Receiver)
+			}
+
 			idx := e.buildExpr(ctx, pkg, f, s.Index)
-			rhs := e.buildExpr(ctx, pkg, f, s.Value)
+			var rhs jen.Code = e.buildExpr(ctx, pkg, f, s.Value)
+			if fa, ok := s.Receiver.(*ir.FieldAccessExpr); ok && fa.ErasedTyp != 0 && typeContainsTypeParam(ctx.Types, fa.ErasedTyp) {
+				rhs = wrapPrimitiveForAny(ctx, s.Value, rhs)
+			}
+
 			return jen.Parens(recv).Index(idx).Op(string(s.Op)).Add(rhs)
 		})
 	case *ir.MultiAssignmentStmt:
@@ -585,7 +624,8 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 			}
 
 			e.withStmt(block, func() jen.Code {
-				return lhsBuild().Op("=").Add(e.buildExpr(ctx, pkg, f, s.Value))
+				rhs := e.coerceValue(ctx, pkg, typeOfSym(pkg, target.Name.Sym), s.Value.GetType(), e.buildExpr(ctx, pkg, f, s.Value))
+				return lhsBuild().Op("=").Add(rhs)
 			})
 			if origName := reactiveWireVarOriginalName(ctx, target.Name.Sym); origName != "" {
 				e.withStmt(block, func() jen.Code {
@@ -634,19 +674,32 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 		}
 
 		e.withStmt(block, func() jen.Code {
+			narrowSym, narrowThen := noneNarrowedSymbol(ctx, pkg, s.Cond)
+			thenSym, elseSym := ir.SymID(0), ir.SymID(0)
+			if narrowThen {
+				thenSym = narrowSym
+			} else {
+				elseSym = narrowSym
+			}
+
 			ifs := jen.If(e.buildExpr(ctx, pkg, f, s.Cond)).BlockFunc(func(g *jen.Group) {
-				e.emitBlock(ctx, pkg, f, g, s.Then.Stmts)
+				e.emitNarrowedBlock(ctx, pkg, f, g, thenSym, s.Then.Stmts)
 			})
 
 			for _, elif := range s.ElseIfs {
+				elifSym, elifThen := noneNarrowedSymbol(ctx, pkg, elif.Cond)
+				if !elifThen {
+					elifSym = 0
+				}
+
 				ifs.Else().If(e.buildExpr(ctx, pkg, f, elif.Cond)).BlockFunc(func(g *jen.Group) {
-					e.emitBlock(ctx, pkg, f, g, elif.Then.Stmts)
+					e.emitNarrowedBlock(ctx, pkg, f, g, elifSym, elif.Then.Stmts)
 				})
 			}
 
 			if s.Else != nil {
 				ifs.Else().BlockFunc(func(g *jen.Group) {
-					e.emitBlock(ctx, pkg, f, g, s.Else.Stmts)
+					e.emitNarrowedBlock(ctx, pkg, f, g, elseSym, s.Else.Stmts)
 				})
 			}
 
@@ -713,16 +766,16 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 					returnType, _ = ctx.Types.GetByID(e.currentFunc.ReturnType.Typ)
 				}
 
+				if returnType != nil && returnType.Kind == ir.TK_Tuple {
+					return jen.Return(e.buildTupleValues(ctx, pkg, f, s.Results, returnType.ID))
+				}
+
 				var exprs []jen.Code
 				for _, result := range s.Results {
 					exprs = append(exprs, e.buildExpr(ctx, pkg, f, result))
 				}
 
-				if returnType != nil && returnType.Kind == ir.TK_Tuple {
-					return jen.Return(jen.Index().Any().Values(exprs...))
-				} else {
-					return jen.Return(jen.List(exprs...))
-				}
+				return jen.Return(jen.List(exprs...))
 			}
 		})
 	case *ir.GuardStmt:
@@ -745,6 +798,8 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 					g.Return()
 				} else if len(s.Returns) == 1 {
 					g.Return(e.buildExpr(ctx, pkg, f, s.Returns[0]))
+				} else if returnType := e.currentReturnType(ctx); returnType != nil && returnType.Kind == ir.TK_Tuple {
+					g.Return(e.buildTupleValues(ctx, pkg, f, s.Returns, returnType.ID))
 				} else {
 					var exprs []jen.Code
 					for _, ret := range s.Returns {
@@ -771,6 +826,10 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 				)
 
 				ctx.Names.ReplaceMangledName(vr.Ref.Sym, newMangledName)
+				if e.guardedSyms == nil {
+					e.guardedSyms = map[ir.SymID]bool{}
+				}
+				e.guardedSyms[vr.Ref.Sym] = true
 			}
 
 			return ifCode
@@ -842,10 +901,18 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 }
 
 func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, expr ir.Expr) *jen.Statement {
+	if name, ok := e.exprOverrides[expr]; ok {
+		return jen.Id(name)
+	}
+
 	switch x := expr.(type) {
 	case *ir.WhenExpr:
 		return e.buildWhenExpr(ctx, pkg, f, x)
 	case *ir.UnaryExpr:
+		if x.Op == ir.OpNot {
+			return jen.Op("^").Add(e.buildExpr(ctx, pkg, f, x.Expr))
+		}
+
 		return jen.Op(string(x.Op)).Add(e.buildExpr(ctx, pkg, f, x.Expr))
 	case *ir.PrefixUnaryExpr:
 		return e.buildPrefixUnaryExpr(ctx, pkg, f, x)
@@ -862,7 +929,7 @@ func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext
 	case *ir.OptionUnwrapExpr:
 		return e.buildOptionUnwrapExpr(ctx, pkg, f, x)
 	case *ir.InstanceofExpr:
-		return jen.False()
+		return e.buildInstanceofExpr(ctx, pkg, f, x)
 	case *ir.AsExpr:
 		return e.buildAsExpr(ctx, pkg, f, x)
 	case *ir.AssignmentExpr:
@@ -906,7 +973,11 @@ func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext
 	case *ir.StringTemplateExpr:
 		return e.buildStringTemplateExpr(ctx, pkg, f, x)
 	case *ir.SessionExpr:
-		return jen.Id("__session")
+		if e.hasSessionParam() {
+			return jen.Id("__session")
+		}
+
+		return jen.Id("__sovaCurrentSessionOrEmpty").Call()
 	case *ir.ComposableCallExpr:
 		return e.buildComposableCall(ctx, pkg, f, x)
 	case *ir.ChanInitExpr:
@@ -998,8 +1069,8 @@ func (e *CodeEmitter) buildBinaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 		fmtKey := leftFmtKey + rightFmtKey
 		return jen.Qual("fmt", "Sprintf").Call(
 			jen.Lit(fmtKey),
-			left,
-			right,
+			printableArg(ctx, left, x.Left.GetType()),
+			printableArg(ctx, right, x.Right.GetType()),
 		)
 	}
 
@@ -1013,10 +1084,67 @@ func (e *CodeEmitter) buildBinaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 		}
 	}
 
+	if isFloatBinaryOp(ctx.Types, x) {
+		left := e.buildFloatOperand(ctx, pkg, f, x.Left)
+		right := e.buildFloatOperand(ctx, pkg, f, x.Right)
+		return jen.Parens(left).Op(string(x.Op)).Parens(right)
+	}
+
 	left := e.buildExpr(ctx, pkg, f, x.Left)
 	right := e.buildExpr(ctx, pkg, f, x.Right)
 	op := string(x.Op)
 	return jen.Parens(left).Op(op).Parens(right)
+}
+
+func isFloatBinaryOp(tt *ir.TypeTable, x *ir.BinaryExpr) bool {
+	switch x.Op {
+	case ir.OpAdd, ir.OpSub, ir.OpMul, ir.OpDiv, ir.OpEq, ir.OpNeq, ir.OpLt, ir.OpLte, ir.OpGt, ir.OpGte:
+	default:
+		return false
+	}
+
+	left := goNumericPrimitiveName(x.Left.GetType(), tt)
+	right := goNumericPrimitiveName(x.Right.GetType(), tt)
+	if left == "" || right == "" {
+		return false
+	}
+
+	return left == "float64" || right == "float64"
+}
+
+func (e *CodeEmitter) buildFloatOperand(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, operand ir.Expr) jen.Code {
+	if isNumericLiteral(operand) {
+		for {
+			grouped, ok := operand.(*ir.GroupedExpr)
+			if !ok {
+				break
+			}
+
+			operand = grouped.Expr
+		}
+
+		return jen.Id("float64").Call(e.buildExpr(ctx, pkg, f, operand))
+	}
+
+	built := e.buildExpr(ctx, pkg, f, operand)
+	if operand.GetType() != ctx.Types.PrimFloat() {
+		return jen.Id("float64").Call(built)
+	}
+
+	return built
+}
+
+func isNumericLiteral(expr ir.Expr) bool {
+	switch x := expr.(type) {
+	case *ir.LitInt, *ir.LitFloat:
+		return true
+	case *ir.GroupedExpr:
+		return isNumericLiteral(x.Expr)
+	case *ir.UnaryExpr:
+		return (x.Op == ir.OpSub || x.Op == ir.OpAdd) && isNumericLiteral(x.Expr)
+	}
+
+	return false
 }
 
 func (e *CodeEmitter) buildCoalesceExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.CoalesceExpr) *jen.Statement {
@@ -1050,10 +1178,19 @@ func (e *CodeEmitter) buildTenaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 
 func (e *CodeEmitter) buildOptionUnwrapExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.OptionUnwrapExpr) *jen.Statement {
 	cur := e.buildExpr(ctx, pkg, f, x.Expr)
+	if x.IsNoOp && !e.isClassMemberRef(ctx, x.Expr) {
+		return cur
+	}
+
 	storage := x.Expr.GetType()
 	if vr, ok := x.Expr.(*ir.VarRef); ok && vr.Ref.Sym != 0 {
 		if sym, ok := pkg.Syms.GetByID(vr.Ref.Sym); ok {
 			storage = sym.Typ
+			if e.guardedSyms[vr.Ref.Sym] {
+				if ty, ok := ctx.Types.GetByID(storage); ok && ty.Kind == ir.TK_Option {
+					storage = ty.ElemType
+				}
+			}
 		}
 	}
 
@@ -1154,6 +1291,10 @@ func (e *CodeEmitter) buildSliceRangeExpr(ctx *codegen.EmitContext, pkg *ir.Pack
 }
 
 func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.FieldAccessExpr) *jen.Statement {
+	return e.buildFieldAccessChain(ctx, pkg, f, x, true)
+}
+
+func (e *CodeEmitter) buildFieldAccessChain(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.FieldAccessExpr, convertResult bool) *jen.Statement {
 	var base *jen.Statement
 	var cur *jen.Statement
 	var curType ir.TypID
@@ -1214,8 +1355,14 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 		curType = ty.ElemType
 	}
 
-	for _, fld := range fields {
+	for fieldIndex, fld := range fields {
 		ty, ok := ctx.Types.GetByID(curType)
+		if index := ir.TupleFieldIndex(ty, fld.Name); ok && index >= 0 {
+			curType = ty.Fields[index].Type
+			cur = jen.Add(cur).Index(jen.Lit(index)).Assert(typeToGoWithContext(ctx, pkg, ctx.Types, curType))
+			continue
+		}
+
 		if ok && ty.Kind == ir.TK_Struct {
 			found := false
 			for _, sf := range ty.Struct.Fields {
@@ -1233,7 +1380,14 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 					}
 
 					cur = jen.Add(cur).Dot(fieldName)
-					curType = sf.Type
+					concrete := ctx.Types.Substitute(sf.Type, ctx.Types.InstanceSubstitution(curType))
+					if concrete != sf.Type && (convertResult || fieldIndex < len(fields)-1) {
+						if conv := convertErasedGenericReturn(ctx, pkg, sf.Type, concrete, cur); conv != nil {
+							cur = conv
+						}
+					}
+
+					curType = concrete
 					found = true
 					break
 				}
@@ -1272,7 +1426,14 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 						cur = jen.Add(cur).Dot(m.Name)
 					}
 
-					curType = m.FuncTyp
+					concrete := ctx.Types.Substitute(m.FuncTyp, ctx.Types.InstanceSubstitution(curType))
+					if concrete != m.FuncTyp && convertResult && fieldIndex == len(fields)-1 {
+						if wrapped := wrapErasedFuncValue(ctx, pkg, m.FuncTyp, concrete, cur); wrapped != nil {
+							cur = wrapped
+						}
+					}
+
+					curType = concrete
 					found = true
 				}
 			}
@@ -1285,14 +1446,21 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 		}
 
 		if ok && ty.Kind == ir.TK_Interface {
+			instanceSub := ctx.Types.InstanceSubstitution(curType)
+			cur = jen.Add(cur).Dot(fld.Name)
 			for _, m := range ty.Interface.Methods {
 				if m.Name == fld.Name {
-					curType = m.FuncTyp
+					curType = ctx.Types.Substitute(m.FuncTyp, instanceSub)
+					if curType != m.FuncTyp && convertResult && fieldIndex == len(fields)-1 {
+						if wrapped := wrapErasedFuncValue(ctx, pkg, m.FuncTyp, curType, cur); wrapped != nil {
+							cur = wrapped
+						}
+					}
+
 					break
 				}
 			}
 
-			cur = jen.Add(cur).Dot(fld.Name)
 			continue
 		}
 
@@ -1317,12 +1485,7 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 						isMethod = true
 						curType = method.Type
 
-						methodSym := getMethodSymbol(ctx, pkg, ty.Enum.Name, fld.Name)
-						if methodSym != 0 {
-							cur = jen.Add(cur).Dot(symName(ctx, methodSym))
-						} else {
-							cur = jen.Add(cur).Dot(fld.Name)
-						}
+						cur = jen.Add(cur).Dot(fld.Name)
 
 						break
 					}
@@ -1384,38 +1547,56 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 		}
 	}
 
-	callee := e.buildExpr(ctx, pkg, f, x.Callee)
+	var callee *jen.Statement
+	if fa, ok := x.Callee.(*ir.FieldAccessExpr); ok {
+		callee = e.buildFieldAccessChain(ctx, pkg, f, fa, false)
+	} else {
+		callee = e.buildExpr(ctx, pkg, f, x.Callee)
+	}
 
 	calleeType := x.Callee.GetType()
+	if fa, ok := x.Callee.(*ir.FieldAccessExpr); ok && fa.ErasedTyp != 0 {
+		calleeType = fa.ErasedTyp
+	}
+
 	funcTypeDef, _ := ctx.Types.GetByID(calleeType)
 
 	var args []jen.Code
 	if funcTypeDef != nil && funcTypeDef.Kind == ir.TK_Function {
 		paramCount := len(funcTypeDef.Func.Params)
-		args = make([]jen.Code, paramCount)
+		argCount := paramCount
+		variadic := paramCount > 0 && funcTypeDef.Func.Params[paramCount-1].IsVariadic
+		if variadic && len(x.Args) > argCount {
+			argCount = len(x.Args)
+		}
 
-		for i := 0; i < paramCount; i++ {
+		args = make([]jen.Code, argCount)
+
+		for i := 0; i < argCount; i++ {
+			param := funcTypeDef.Func.Params[min(i, paramCount-1)]
 			if i < len(x.Args) && x.Args[i].Expr != nil {
-				if wrapped := tryWrapErasedLambdaArg(ctx, pkg, f, e, funcTypeDef.Func.Params[i], x.Args[i].Expr); wrapped != nil {
+				if wrapped := tryWrapErasedLambdaArg(ctx, pkg, f, e, param, x.Args[i].Expr); wrapped != nil {
 					args[i] = wrapped
-				} else if wrapped := tryWrapErasedSliceArg(ctx, pkg, f, e, funcTypeDef.Func.Params[i], x.Args[i].Expr); wrapped != nil {
+				} else if wrapped := tryWrapErasedSliceArg(ctx, pkg, f, e, param, x.Args[i].Expr); wrapped != nil {
 					args[i] = wrapped
 				} else {
 					var emitted jen.Code = e.buildExpr(ctx, pkg, f, x.Args[i].Expr)
-					if funcTypeDef.Func.Params[i] != nil && funcTypeDef.Func.Params[i].Type != nil && typeContainsTypeParam(ctx.Types, funcTypeDef.Func.Params[i].Type.Typ) {
+					if param != nil && param.Type != nil && typeContainsTypeParam(ctx.Types, param.Type.Typ) {
 						emitted = wrapPrimitiveForAny(ctx, x.Args[i].Expr, emitted)
 					}
 
-					if funcTypeDef.Func.Params[i] != nil && funcTypeDef.Func.Params[i].Type != nil {
-						if unwrapped := wrapOptionWideningToAny(ctx, funcTypeDef.Func.Params[i].Type.Typ, x.Args[i].Expr.GetType(), emitted); unwrapped != nil {
+					if param != nil && param.Type != nil {
+						if unwrapped := wrapOptionWideningToAny(ctx, param.Type.Typ, x.Args[i].Expr.GetType(), emitted); unwrapped != nil {
 							emitted = unwrapped
+						} else {
+							emitted = e.coerceValue(ctx, pkg, param.Type.Typ, x.Args[i].Expr.GetType(), emitted)
 						}
 					}
 
 					args[i] = emitted
 				}
-			} else if funcTypeDef.Func.Params[i].Default != nil {
-				args[i] = e.buildExpr(ctx, pkg, f, funcTypeDef.Func.Params[i].Default)
+			} else if param.Default != nil {
+				args[i] = e.buildExpr(ctx, pkg, f, param.Default)
 			} else {
 				args[i] = jen.Null()
 			}
@@ -1427,6 +1608,10 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 		}
 	}
 
+	if wired := e.backendWireCallee(x.Callee); wired != nil {
+		return e.buildBackendWireCall(ctx, wired, callee, args)
+	}
+
 	call := callee.Call(args...)
 	if funcTypeDef != nil && typeContainsTypeParam(ctx.Types, funcTypeDef.Func.ReturnType) {
 		if conv := convertErasedGenericReturn(ctx, pkg, funcTypeDef.Func.ReturnType, x.GetType(), call); conv != nil {
@@ -1435,6 +1620,46 @@ func (e *CodeEmitter) buildFuncCallExpr(ctx *codegen.EmitContext, pkg *ir.Packag
 	}
 
 	return call
+}
+
+func (e *CodeEmitter) backendWireCallee(callee ir.Expr) *ir.FuncDeclStmt {
+	var sym ir.SymID
+	switch c := callee.(type) {
+	case *ir.VarRef:
+		sym = c.Ref.Sym
+	case *ir.FieldAccessExpr:
+		if len(c.Fields) == 1 {
+			sym = c.ResolvedSym
+		}
+	}
+
+	if sym == 0 {
+		return nil
+	}
+
+	return e.backendWires[sym]
+}
+
+func (e *CodeEmitter) buildBackendWireCall(ctx *codegen.EmitContext, fn *ir.FuncDeclStmt, callee *jen.Statement, args []jen.Code) *jen.Statement {
+	callArgs := args
+	if funcTakesSessionParam(fn) {
+		session := jen.Id("__sovaCurrentSessionOrEmpty").Call()
+		if e.hasSessionParam() {
+			session = jen.Id("__session")
+		}
+
+		callArgs = append([]jen.Code{session}, args...)
+	}
+
+	call := callee.Call(callArgs...)
+	if fn.ReturnType != nil && fn.ReturnType.Typ != 0 && fn.ReturnType.Typ != ctx.Types.TypNone() {
+		return jen.Index().Any().Values(call, jen.Id("WireStateOk"))
+	}
+
+	return jen.Func().Params().Index().Any().Block(
+		call,
+		jen.Return(jen.Index().Any().Values(jen.Nil(), jen.Id("WireStateOk"))),
+	).Call()
 }
 
 func convertErasedGenericReturn(ctx *codegen.EmitContext, pkg *ir.PackageContext, erased, concrete ir.TypID, expr *jen.Statement) *jen.Statement {
@@ -1488,6 +1713,53 @@ func convertErasedGenericReturn(ctx *codegen.EmitContext, pkg *ir.PackageContext
 	return nil
 }
 
+func wrapErasedFuncValue(ctx *codegen.EmitContext, pkg *ir.PackageContext, erased, concrete ir.TypID, expr *jen.Statement) *jen.Statement {
+	erasedTy, ok := ctx.Types.GetByID(erased)
+	if !ok || erasedTy.Kind != ir.TK_Function || erasedTy.Func.IsAsync {
+		return nil
+	}
+
+	concreteTy, ok := ctx.Types.GetByID(concrete)
+	if !ok || concreteTy.Kind != ir.TK_Function || len(concreteTy.Func.Params) != len(erasedTy.Func.Params) {
+		return nil
+	}
+
+	params := make([]jen.Code, len(concreteTy.Func.Params))
+	args := make([]jen.Code, len(concreteTy.Func.Params))
+	for i, param := range concreteTy.Func.Params {
+		erasedParam := erasedTy.Func.Params[i]
+		if param == nil || param.Type == nil || erasedParam == nil || erasedParam.Type == nil || param.IsVariadic {
+			return nil
+		}
+
+		if param.Type.Typ != erasedParam.Type.Typ && !ctx.Types.IsTypeOfKind(erasedParam.Type.Typ, ir.TK_TypeParam) {
+			return nil
+		}
+
+		name := fmt.Sprintf("__p%d", i)
+		params[i] = jen.Id(name).Add(typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ))
+		args[i] = jen.Id(name)
+	}
+
+	call := jen.Id("__fn").Call(args...)
+	inner := jen.Func().Params(params...)
+	var body jen.Code = call
+	if ret := concreteTy.Func.ReturnType; ret != 0 && ret != ctx.Types.TypNone() {
+		inner = inner.Add(typeToGoWithContext(ctx, pkg, ctx.Types, ret))
+		converted := call
+		if conv := convertErasedGenericReturn(ctx, pkg, erasedTy.Func.ReturnType, ret, call); conv != nil {
+			converted = conv
+		}
+
+		body = jen.Return(converted)
+	}
+
+	return jen.Func().Params().Add(typeToGoWithContext(ctx, pkg, ctx.Types, concrete)).Block(
+		jen.Id("__fn").Op(":=").Add(expr),
+		jen.Return(inner.Block(body)),
+	).Call()
+}
+
 func buildSliceElementCast(ctx *codegen.EmitContext, pkg *ir.PackageContext, erasedElem, concreteElem ir.TypID, expr *jen.Statement) *jen.Statement {
 	dstElemGo := typeToGoWithContext(ctx, pkg, ctx.Types, concreteElem)
 	return jen.Func().Params().Index().Add(dstElemGo).Block(
@@ -1518,7 +1790,7 @@ func buildOptionElementCast(ctx *codegen.EmitContext, pkg *ir.PackageContext, er
 	return jen.Func().Params().Op("*").Add(dstElemGo).Block(
 		jen.Id("__raw").Op(":=").Add(expr),
 		jen.If(jen.Id("__raw").Op("==").Nil()).Block(jen.Return(jen.Nil())),
-		jen.Id("__v").Op(":=").Add(castErasedElement(ctx, pkg, erasedElem, concreteElem, jen.Op("*").Id("__raw"))),
+		jen.Id("__v").Op(":=").Add(castErasedElement(ctx, pkg, erasedElem, concreteElem, jen.Parens(jen.Op("*").Id("__raw")))),
 		jen.Return(jen.Op("&").Id("__v")),
 	).Call()
 }
@@ -1544,7 +1816,7 @@ func (e *CodeEmitter) buildFuncLitExpr(ctx *codegen.EmitContext, pkg *ir.Package
 	params := make([]jen.Code, len(x.Params))
 	for i, param := range x.Params {
 		paramName := symName(ctx, param.Name.Sym)
-		paramType := typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+		paramType := goParamType(ctx, pkg, ctx.Types, param)
 		params[i] = jen.Id(paramName).Add(paramType)
 	}
 
@@ -1554,7 +1826,10 @@ func (e *CodeEmitter) buildFuncLitExpr(ctx *codegen.EmitContext, pkg *ir.Package
 	}
 
 	return funcStmt.BlockFunc(func(g *jen.Group) {
+		prevFunc := e.currentFunc
+		e.currentFunc = &ir.FuncDeclStmt{ReturnType: x.ReturnType}
 		e.emitBlock(ctx, pkg, f, g, x.Body.Stmts)
+		e.currentFunc = prevFunc
 	})
 }
 
@@ -1570,18 +1845,19 @@ func (e *CodeEmitter) buildVarRef(ctx *codegen.EmitContext, x *ir.VarRef) *jen.S
 	return jen.Id(symName(ctx, x.Ref.Sym))
 }
 
+func isErasedToAny(ctx *codegen.EmitContext, typ ir.TypID) bool {
+	return typ != 0 && (typ == ctx.Types.PrimAny() || ctx.Types.IsTypeOfKind(typ, ir.TK_TypeParam))
+}
+
 func (e *CodeEmitter) buildArrayLiteral(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.ArrayLiteral) *jen.Statement {
 	elements := make([]jen.Code, len(x.Elems))
-	liftToAny := false
-	if litTy, ok := ctx.Types.GetByID(x.GetType()); ok && (litTy.Kind == ir.TK_Slice || litTy.Kind == ir.TK_Array) && litTy.ElemType == ctx.Types.PrimAny() {
-		liftToAny = true
+	var elemTyp ir.TypID
+	if litTy, ok := ctx.Types.GetByID(x.GetType()); ok && (litTy.Kind == ir.TK_Slice || litTy.Kind == ir.TK_Array) {
+		elemTyp = litTy.ElemType
 	}
 
 	for i, elem := range x.Elems {
-		elements[i] = e.buildExpr(ctx, pkg, f, elem)
-		if liftToAny {
-			elements[i] = wrapPrimitiveForAny(ctx, elem, elements[i])
-		}
+		elements[i] = e.coerceLiteralElement(ctx, pkg, f, elemTyp, elem)
 	}
 
 	return typeToGoWithContext(ctx, pkg, ctx.Types, x.GetType()).(*jen.Statement).Values(elements...)
@@ -1590,10 +1866,15 @@ func (e *CodeEmitter) buildArrayLiteral(ctx *codegen.EmitContext, pkg *ir.Packag
 func (e *CodeEmitter) buildMapLiteral(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.MapLiteral) *jen.Statement {
 	dict := jen.Dict{}
 
+	var keyTyp, valueTyp ir.TypID
+	if litTy, ok := ctx.Types.GetByID(x.GetType()); ok && litTy.Kind == ir.TK_Map {
+		keyTyp = litTy.KeyType
+		valueTyp = litTy.ValueType
+	}
+
 	for _, entry := range x.Entries {
-		key := e.buildExpr(ctx, pkg, f, entry.Key)
-		value := e.buildExpr(ctx, pkg, f, entry.Value)
-		dict[key] = value
+		key := e.coerceLiteralElement(ctx, pkg, f, keyTyp, entry.Key)
+		dict[key] = e.coerceLiteralElement(ctx, pkg, f, valueTyp, entry.Value)
 	}
 
 	return typeToGoWithContext(ctx, pkg, ctx.Types, x.GetType()).(*jen.Statement).Values(dict)
@@ -1604,12 +1885,7 @@ func (e *CodeEmitter) buildTupleLiteral(ctx *codegen.EmitContext, pkg *ir.Packag
 		return jen.Index().Any().Values()
 	}
 
-	var elements []jen.Code
-	for _, elem := range x.Elems {
-		elements = append(elements, e.buildExpr(ctx, pkg, f, elem))
-	}
-
-	return jen.Index().Any().Values(elements...)
+	return e.buildTupleValues(ctx, pkg, f, x.Elems, x.GetType()).(*jen.Statement)
 }
 
 func (e *CodeEmitter) buildStringTemplateExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.StringTemplateExpr) *jen.Statement {
@@ -1618,7 +1894,7 @@ func (e *CodeEmitter) buildStringTemplateExpr(ctx *codegen.EmitContext, pkg *ir.
 	for _, part := range x.Parts {
 		if part.Expr != nil {
 			format.WriteString(fmtSprintfKey(part.Expr.GetType(), ctx.Types))
-			args = append(args, e.buildExpr(ctx, pkg, f, part.Expr))
+			args = append(args, printableArg(ctx, e.buildExpr(ctx, pkg, f, part.Expr), part.Expr.GetType()))
 		} else {
 			format.WriteString(strings.ReplaceAll(part.Lit, "%", "%%"))
 		}
@@ -1672,6 +1948,13 @@ func (e *CodeEmitter) buildNewExpr(ctx *codegen.EmitContext, pkg *ir.PackageCont
 					var emitted jen.Code = e.buildExpr(ctx, pkg, f, arg.Expr)
 					if paramFp != nil && paramFp.Type != nil && typeContainsTypeParam(ctx.Types, paramFp.Type.Typ) {
 						emitted = wrapPrimitiveForAny(ctx, arg.Expr, emitted)
+						if unwrapped := wrapOptionWideningToAny(ctx, paramFp.Type.Typ, arg.Expr.GetType(), emitted); unwrapped != nil {
+							emitted = unwrapped
+						} else {
+							emitted = e.coerceValue(ctx, pkg, paramFp.Type.Typ, arg.Expr.GetType(), emitted)
+						}
+					} else if paramFp != nil && paramFp.Type != nil {
+						emitted = e.coerceValue(ctx, pkg, paramFp.Type.Typ, arg.Expr.GetType(), emitted)
 					}
 
 					args[i] = emitted
@@ -1687,7 +1970,7 @@ func (e *CodeEmitter) buildNewExpr(ctx *codegen.EmitContext, pkg *ir.PackageCont
 	}
 
 	var inits []jen.Code
-	if decl, ok := e.typeDecls[x.GetType()]; ok {
+	if decl, ok := e.typeDecls[ctx.Types.GenericBaseOf(x.GetType())]; ok {
 		for _, field := range decl.Fields {
 			if field.Default != nil {
 				inits = append(inits, jen.Id(goExportedName(field.Name.Name)).Op(":").Add(e.buildExpr(ctx, pkg, f, field.Default)))
@@ -1695,7 +1978,7 @@ func (e *CodeEmitter) buildNewExpr(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		}
 	}
 
-	return jen.Op("&").Id(typeName).Values(inits...)
+	return jen.Parens(jen.Op("&").Id(typeName).Values(inits...))
 }
 
 func (e *CodeEmitter) buildComposableCall(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.ComposableCallExpr) *jen.Statement {
@@ -1939,38 +2222,41 @@ func hasBuiltinAnnotation(annos []ir.Annotation) bool {
 	return false
 }
 
-func fieldAssignmentTargetType(ctx *codegen.EmitContext, pkg *ir.PackageContext, s *ir.FieldAssignmentStmt) ir.TypID {
+func fieldAssignmentTargetTypes(ctx *codegen.EmitContext, pkg *ir.PackageContext, s *ir.FieldAssignmentStmt) (ir.TypID, ir.TypID) {
 	if s.Receiver.Sym == 0 || len(s.Fields) == 0 {
-		return 0
+		return 0, 0
 	}
 
 	recvSym, ok := pkg.Syms.GetByID(s.Receiver.Sym)
 	if !ok {
-		return 0
+		return 0, 0
 	}
 
 	cur := recvSym.Typ
+	erased := cur
 	for _, fld := range s.Fields {
 		ty, ok := ctx.Types.GetByID(cur)
 		if !ok || ty.Kind != ir.TK_Struct {
-			return 0
+			return 0, 0
 		}
 
+		instanceSub := ctx.Types.InstanceSubstitution(cur)
 		found := false
 		for _, sf := range ty.Struct.Fields {
 			if sf.Name == fld.Name {
-				cur = sf.Type
+				erased = sf.Type
+				cur = ctx.Types.Substitute(sf.Type, instanceSub)
 				found = true
 				break
 			}
 		}
 
 		if !found {
-			return 0
+			return 0, 0
 		}
 	}
 
-	return cur
+	return erased, cur
 }
 
 func isReactiveFieldOf(ctx *codegen.EmitContext, pkg *ir.PackageContext, receiverSym ir.SymID, fieldName string) bool {
@@ -2185,25 +2471,6 @@ func findSymInPkg(ctx *codegen.EmitContext, pkg *ir.PackageContext, enumName str
 	return 0
 }
 
-func getMethodSymbol(ctx *codegen.EmitContext, pkg *ir.PackageContext, enumName string, methodName string) ir.SymID {
-
-	for sym := ir.SymID(1); ; sym++ {
-		s, ok := pkg.Syms.GetByID(sym)
-		if !ok {
-			break
-		}
-
-		if s.Kind == ir.SK_Function {
-			if orig, ok := ctx.Names.GetOriginalName(sym); ok && orig == methodName {
-
-				return sym
-			}
-		}
-	}
-
-	return 0
-}
-
 func typeOfVar(pkg *ir.PackageContext, v *ir.VarDeclStmt) ir.TypID {
 	if len(v.Targets) == 1 && v.Targets[0].TypeAnn != nil && v.Targets[0].TypeAnn.Typ != 0 {
 		return v.Targets[0].TypeAnn.Typ
@@ -2213,6 +2480,33 @@ func typeOfVar(pkg *ir.PackageContext, v *ir.VarDeclStmt) ir.TypID {
 		if s, ok := pkg.Syms.GetByID(v.Targets[0].Name.Sym); ok {
 			return s.Typ
 		}
+	}
+
+	return 0
+}
+
+func iterableNextElemType(ctx *codegen.EmitContext, iterTyp ir.TypID, nextSym ir.SymID) ir.TypID {
+	ty, ok := ctx.Types.GetByID(iterTyp)
+	if !ok || ty.Kind != ir.TK_Struct {
+		return 0
+	}
+
+	for _, m := range ty.Struct.Methods {
+		if m.Sym != nextSym {
+			continue
+		}
+
+		fnTy, ok := ctx.Types.GetByID(m.FuncTyp)
+		if !ok || fnTy.Kind != ir.TK_Function {
+			return 0
+		}
+
+		retTy, ok := ctx.Types.GetByID(fnTy.Func.ReturnType)
+		if !ok || retTy.Kind != ir.TK_Option {
+			return 0
+		}
+
+		return retTy.ElemType
 	}
 
 	return 0
@@ -2414,7 +2708,9 @@ func goPrimitiveConversion(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *
 	case srcTy == in && dstTy == fl:
 		return jen.Id("float64").Call(src)
 	case srcTy == fl && dstTy == in:
-		return jen.Id("int64").Call(src)
+		return jen.Func().Params(jen.Id("__f").Float64()).Int64().Block(
+			jen.Return(jen.Id("int64").Call(jen.Id("__f"))),
+		).Call(src)
 	case srcTy == in && dstTy == ch:
 		return jen.Id("rune").Call(src)
 	case srcTy == ch && dstTy == in:
@@ -2456,7 +2752,7 @@ func typeToGoWithContext(ctx *codegen.EmitContext, pkg *ir.PackageContext, tt *i
 		case ir.TK_Function:
 			params := make([]jen.Code, len(ty.Func.Params))
 			for i, param := range ty.Func.Params {
-				params[i] = typeToGoWithContext(ctx, pkg, tt, param.Type.Typ)
+				params[i] = goParamType(ctx, pkg, tt, param)
 			}
 
 			if ty.Func.ReturnType == 0 || ty.Func.ReturnType == tt.TypNone() {
@@ -2555,7 +2851,7 @@ func fmtSprintfKey(ty ir.TypID, tt *ir.TypeTable) string {
 		case ir.TK_PrimitiveInt:
 			return "%d"
 		case ir.TK_PrimitiveFloat:
-			return "%f"
+			return "%v"
 		case ir.TK_PrimitiveBool:
 			return "%t"
 		case ir.TK_PrimitiveString:
@@ -2693,9 +2989,59 @@ func (e *CodeEmitter) registerExternImport(modulePath string, nativeCall string)
 		aliasForRefs = lastPathSegment(modulePath)
 	}
 
-	for _, sym := range firstExportedRefs(nativeCall, aliasForRefs) {
-		e.jf.Add(jen.Var().Id("_").Op("=").Qual(modulePath, sym))
+	for _, ref := range allPackageRefs(nativeCall) {
+		if ref.alias == aliasForRefs {
+			e.requiredImports[modulePath] = aliasForRefs
+			break
+		}
 	}
+}
+
+func addMissingImports(src []byte, required map[string]string) []byte {
+	if len(required) == 0 {
+		return src
+	}
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, parser.ParseComments)
+	if err != nil {
+		return src
+	}
+
+	imported := map[string]bool{}
+	for _, spec := range file.Imports {
+		if path, err := strconv.Unquote(spec.Path.Value); err == nil {
+			imported[path] = true
+		}
+	}
+
+	paths := make([]string, 0, len(required))
+	for path := range required {
+		if !imported[path] {
+			paths = append(paths, path)
+		}
+	}
+
+	if len(paths) == 0 {
+		return src
+	}
+
+	sort.Strings(paths)
+	for _, path := range paths {
+		name := required[path]
+		if name == lastPathSegment(path) {
+			name = ""
+		}
+
+		astutil.AddNamedImport(fset, file, name, path)
+	}
+
+	var buf bytes.Buffer
+	if err := format.Node(&buf, fset, file); err != nil {
+		return src
+	}
+
+	return buf.Bytes()
 }
 
 func aliasFromBody(body string, modulePath string) string {
@@ -2809,67 +3155,6 @@ type packageCallRef struct {
 	sym   string
 }
 
-func allPackageCallRefs(body string) []packageCallRef {
-	out := []packageCallRef{}
-
-	if body == "" {
-		return out
-	}
-
-	i := 0
-	for i < len(body) {
-		if !isLetterOrUnderscoreByte(body[i]) {
-			i++
-			continue
-		}
-
-		start := i
-		for i < len(body) && isIdentRuneByte(body[i]) {
-			i++
-		}
-
-		if i >= len(body) || body[i] != '.' {
-			continue
-		}
-
-		j := i + 1
-		if j >= len(body) {
-			continue
-		}
-
-		if !(body[j] >= 'A' && body[j] <= 'Z') {
-			continue
-		}
-
-		k := j + 1
-		for k < len(body) && isIdentRuneByte(body[k]) {
-			k++
-		}
-
-		if k >= len(body) || body[k] != '(' {
-			continue
-		}
-
-		if start > 0 && body[start-1] == '.' {
-			continue
-		}
-
-		alias := body[start:i]
-		if isGoReservedOrCommonVar(alias) {
-			continue
-		}
-
-		identStart := body[start]
-		if !(identStart >= 'a' && identStart <= 'z') && identStart != '_' {
-			continue
-		}
-
-		out = append(out, packageCallRef{alias: alias, sym: body[j:k]})
-	}
-
-	return out
-}
-
 func isLetterOrUnderscoreByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
 }
@@ -2887,20 +3172,6 @@ func isGoReservedOrCommonVar(s string) bool {
 	}
 
 	return false
-}
-
-func firstExportedRefs(body string, alias string) []string {
-	if alias == "" || body == "" {
-		return nil
-	}
-
-	for _, ref := range allPackageCallRefs(body) {
-		if ref.alias == alias {
-			return []string{ref.sym}
-		}
-	}
-
-	return nil
 }
 
 func sharedSubsetTypeDeclGo(ctx *codegen.EmitContext, pkg *ir.PackageContext, td *ir.TypeDeclStmt) *ir.TypeDeclStmt {
@@ -3026,7 +3297,7 @@ func opOverloadName(op ir.Op) (string, bool) {
 	return "", false
 }
 
-func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Group) {
+func emitWireStateEnum(block *jen.Group) {
 	block.Add(jen.Type().Id("WireState").Int64())
 	block.Add(jen.Const().DefsFunc(func(g *jen.Group) {
 		g.Id("WireStateOk").Id("WireState").Op("=").Lit(0)
@@ -3035,6 +3306,10 @@ func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Gro
 		g.Id("WireStateNotFound").Id("WireState").Op("=").Lit(3)
 		g.Id("WireStateError").Id("WireState").Op("=").Lit(4)
 	}))
+}
+
+func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Group) {
+	emitWireStateEnum(block)
 
 	block.Add(jen.Func().Id("__sovaRespondBadRequest").Params(
 		jen.Id("w").Qual("net/http", "ResponseWriter"),
@@ -3067,7 +3342,7 @@ func (e *CodeEmitter) emitWireStateDecl(ctx *codegen.EmitContext, block *jen.Gro
 		emitSessionsFreeFuncs(ctx, block)
 		emitTestHarness(ctx, block)
 	} else {
-		emitLegacyCookieHelpers(block)
+		emitStatelessCookieHelpers(ctx, block)
 	}
 }
 
@@ -3277,6 +3552,13 @@ func emitSessionsFreeFuncs(ctx *codegen.EmitContext, block *jen.Group) {
 		jen.If(jen.Op("!").Id("ok")).Block(jen.Return(jen.Nil())),
 		jen.List(jen.Id("s"), jen.Id("_")).Op(":=").Id("v").Assert(jen.Op("*").Id("fn____Session")),
 		jen.Return(jen.Id("s")),
+	))
+
+	block.Add(jen.Func().Id("__sovaCurrentSessionOrEmpty").Params().Op("*").Id("fn____Session").Block(
+		jen.If(jen.Id("s").Op(":=").Id("__sovaCurrentSession").Call(), jen.Id("s").Op("!=").Nil()).Block(
+			jen.Return(jen.Id("s")),
+		),
+		jen.Return(jen.Op("&").Id("fn____Session").Values()),
 	))
 
 	block.Add(jen.Func().Id("__sovaPushWireVar").Params(jen.Id("name").String(), jen.Id("value").Any()).Block(
@@ -3550,17 +3832,36 @@ func emitSessionStructAndMethods(block *jen.Group) {
 	))
 }
 
-func emitLegacyCookieHelpers(block *jen.Group) {
+func emitStatelessCookieHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+	emitSessionSecretHelpers(ctx, block)
+
 	block.Add(jen.Func().Id("__sovaTestBypassAuth").Params().Bool().Block(jen.Return(jen.False())))
 	block.Add(jen.Func().Id("__sovaFireOnRoomJoin").Params(jen.Id("s").Op("*").Id("fn____Session"), jen.Id("room").String()).Block())
 	block.Add(jen.Func().Id("__sovaFireOnRoomLeave").Params(jen.Id("s").Op("*").Id("fn____Session"), jen.Id("room").String()).Block())
+
+	block.Add(jen.Func().Id("__sovaSignSessionPayload").Params(jen.Id("payload").String()).String().Block(
+		jen.Id("mac").Op(":=").Qual("crypto/hmac", "New").Call(jen.Qual("crypto/sha256", "New"), jen.Id("__sovaSessionSecret").Call()),
+		jen.Id("mac").Dot("Write").Call(jen.Index().Byte().Parens(jen.Id("payload"))),
+		jen.Return(jen.Qual("encoding/base64", "RawURLEncoding").Dot("EncodeToString").Call(jen.Id("mac").Dot("Sum").Call(jen.Nil()))),
+	))
+
 	block.Add(jen.Func().Id("__sovaLoadSession").Params(jen.Id("r").Op("*").Qual("net/http", "Request")).Op("*").Id("fn____Session").Block(
 		jen.List(jen.Id("c"), jen.Id("err")).Op(":=").Id("r").Dot("Cookie").Call(jen.Lit("sova_session")),
 		jen.If(jen.Id("err").Op("!=").Nil()).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
-		jen.List(jen.Id("raw"), jen.Id("derr")).Op(":=").Qual("encoding/base64", "StdEncoding").Dot("DecodeString").Call(jen.Id("c").Dot("Value")),
+		jen.Id("dot").Op(":=").Qual("strings", "LastIndexByte").Call(jen.Id("c").Dot("Value"), jen.LitRune('.')),
+		jen.If(jen.Id("dot").Op("<=").Lit(0)).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
+		jen.Id("payload").Op(":=").Id("c").Dot("Value").Index(jen.Empty(), jen.Id("dot")),
+		jen.List(jen.Id("sig"), jen.Id("serr")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("c").Dot("Value").Index(jen.Id("dot").Op("+").Lit(1), jen.Empty())),
+		jen.List(jen.Id("expected"), jen.Id("_")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("__sovaSignSessionPayload").Call(jen.Id("payload"))),
+		jen.If(jen.Id("serr").Op("!=").Nil().Op("||").Op("!").Qual("crypto/hmac", "Equal").Call(jen.Id("sig"), jen.Id("expected"))).Block(
+			jen.Return(jen.Op("&").Id("fn____Session").Values()),
+		),
+		jen.List(jen.Id("raw"), jen.Id("derr")).Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("DecodeString").Call(jen.Id("payload")),
 		jen.If(jen.Id("derr").Op("!=").Nil()).Block(jen.Return(jen.Op("&").Id("fn____Session").Values())),
 		jen.Var().Id("s").Id("fn____Session"),
-		jen.Id("_").Op("=").Qual("encoding/json", "Unmarshal").Call(jen.Id("raw"), jen.Op("&").Id("s")),
+		jen.If(jen.Qual("encoding/json", "Unmarshal").Call(jen.Id("raw"), jen.Op("&").Id("s")).Op("!=").Nil()).Block(
+			jen.Return(jen.Op("&").Id("fn____Session").Values()),
+		),
 		jen.Return(jen.Op("&").Id("s")),
 	))
 
@@ -3569,9 +3870,10 @@ func emitLegacyCookieHelpers(block *jen.Group) {
 		jen.Id("s").Op("*").Id("fn____Session"),
 	).Block(
 		jen.List(jen.Id("raw"), jen.Id("_")).Op(":=").Qual("encoding/json", "Marshal").Call(jen.Id("s")),
+		jen.Id("payload").Op(":=").Qual("encoding/base64", "RawURLEncoding").Dot("EncodeToString").Call(jen.Id("raw")),
 		jen.Qual("net/http", "SetCookie").Call(jen.Id("w"), jen.Op("&").Qual("net/http", "Cookie").Values(jen.Dict{
 			jen.Id("Name"):     jen.Lit("sova_session"),
-			jen.Id("Value"):    jen.Qual("encoding/base64", "StdEncoding").Dot("EncodeToString").Call(jen.Id("raw")),
+			jen.Id("Value"):    jen.Id("payload").Op("+").Lit(".").Op("+").Id("__sovaSignSessionPayload").Call(jen.Id("payload")),
 			jen.Id("Path"):     jen.Lit("/"),
 			jen.Id("HttpOnly"): jen.True(),
 			jen.Id("SameSite"): jen.Qual("net/http", "SameSiteLaxMode"),
@@ -3579,15 +3881,8 @@ func emitLegacyCookieHelpers(block *jen.Group) {
 	))
 }
 
-func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+func emitSessionSecretHelpers(ctx *codegen.EmitContext, block *jen.Group) {
 	manifestSecret := manifestSessionSecret(ctx)
-
-	block.Add(jen.Var().Id("__sovaSessionRegistry").Op("=").Struct(
-		jen.Id("mu").Qual("sync", "RWMutex"),
-		jen.Id("m").Map(jen.String()).Op("*").Id("fn____Session"),
-	).Values(jen.Dict{
-		jen.Id("m"): jen.Map(jen.String()).Op("*").Id("fn____Session").Values(),
-	}))
 
 	block.Add(jen.Var().Id("__sovaSessionSecretCache").Index().Byte())
 
@@ -3607,6 +3902,17 @@ func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
 		jen.Id("__sovaSessionSecretCache").Op("=").Index().Byte().Parens(jen.Lit("sova-dev-session-secret-DO-NOT-USE-IN-PRODUCTION")),
 		jen.Return(jen.Id("__sovaSessionSecretCache")),
 	))
+}
+
+func emitSessionManagerHelpers(ctx *codegen.EmitContext, block *jen.Group) {
+	emitSessionSecretHelpers(ctx, block)
+
+	block.Add(jen.Var().Id("__sovaSessionRegistry").Op("=").Struct(
+		jen.Id("mu").Qual("sync", "RWMutex"),
+		jen.Id("m").Map(jen.String()).Op("*").Id("fn____Session"),
+	).Values(jen.Dict{
+		jen.Id("m"): jen.Map(jen.String()).Op("*").Id("fn____Session").Values(),
+	}))
 
 	block.Add(jen.Func().Id("__sovaSignSessionId").Params(jen.Id("id").String()).String().Block(
 		jen.Id("mac").Op(":=").Qual("crypto/hmac", "New").Call(jen.Qual("crypto/sha256", "New"), jen.Id("__sovaSessionSecret").Call()),
@@ -4352,14 +4658,12 @@ func (e *CodeEmitter) emitWiredVarGetter(ctx *codegen.EmitContext, pkg *ir.Packa
 	}
 
 	innerType := typeToGoWithContext(ctx, pkg, ctx.Types, innerTyp)
-	if reactiveWireVarOriginalName(ctx, target.Name.Sym) != "" {
-		block.Add(jen.Var().Id(name).Add(innerType).Op("=").Add(e.buildExpr(ctx, pkg, f, vd.Init)))
+	if ir.IsNilExpr(vd.Init) {
+		block.Add(jen.Var().Id(name).Add(innerType))
 		return
 	}
 
-	block.Add(jen.Func().Id(name).Params().Add(innerType).BlockFunc(func(g *jen.Group) {
-		g.Return(e.buildExpr(ctx, pkg, f, vd.Init))
-	}))
+	block.Add(jen.Var().Id(name).Add(innerType).Op("=").Add(e.buildExpr(ctx, pkg, f, vd.Init)))
 }
 
 func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, vd *ir.VarDeclStmt) {
@@ -4397,9 +4701,8 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			)
 		}
 
-		for _, role := range vd.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(vd.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json")),
 				jen.Id("w").Dot("WriteHeader").Call(jen.Qual("net/http", "StatusForbidden")),
 				jen.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{
@@ -4410,14 +4713,7 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			)
 		}
 
-		var valueExpr *jen.Statement
-		if reactiveWireVarOriginalName(ctx, target.Name.Sym) != "" {
-			valueExpr = jen.Id(getterName)
-		} else {
-			valueExpr = jen.Id(getterName).Call()
-		}
-
-		g.Id("__val").Op(":=").Add(valueExpr)
+		g.Id("__val").Op(":=").Id(getterName)
 		g.Id("__sovaSaveSession").Call(jen.Id("w"), jen.Id("__session"))
 		g.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json"))
 		g.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{
@@ -4425,6 +4721,30 @@ func (e *CodeEmitter) emitWiredVarHandler(ctx *codegen.EmitContext, pkg *ir.Pack
 			jen.Lit("state"): jen.Int64().Call(jen.Id("WireStateOk")),
 		}))
 	}))
+}
+
+func wireForbiddenCondition(spec *ir.WireSpec) *jen.Statement {
+	if spec == nil || len(spec.RequiredRoles) == 0 {
+		return nil
+	}
+
+	join := "||"
+	if !spec.RequireAllOf {
+		join = "&&"
+	}
+
+	var cond *jen.Statement
+	for _, role := range spec.RequiredRoles {
+		missing := jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(role))
+		if cond == nil {
+			cond = missing
+			continue
+		}
+
+		cond = cond.Op(join).Add(missing)
+	}
+
+	return cond
 }
 
 func resolveWireMaxBody(spec *ir.WireSpec) int64 {
@@ -4540,9 +4860,8 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 			)
 		}
 
-		for _, role := range fn.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(fn.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Id("w").Dot("Header").Call().Dot("Set").Call(jen.Lit("Content-Type"), jen.Lit("application/json")),
 				jen.Id("w").Dot("WriteHeader").Call(jen.Qual("net/http", "StatusForbidden")),
 				jen.Id("_").Op("=").Qual("encoding/json", "NewEncoder").Call(jen.Id("w")).Dot("Encode").Call(jen.Map(jen.String()).Any().Values(jen.Dict{
@@ -4612,11 +4931,11 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 
 			switch binding {
 			case "path":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("PathValue").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("PathValue").Call(jen.Lit(bindKey))))
 			case "query":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("URL").Dot("Query").Call().Dot("Get").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("URL").Dot("Query").Call().Dot("Get").Call(jen.Lit(bindKey))))
 			case "header":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(bindKey))))
 			case "cookie":
 				cookieRaw := paramName + "__cookie"
 				g.List(jen.Id(cookieRaw), jen.Id("_")).Op(":=").Id("r").Dot("Cookie").Call(jen.Lit(bindKey))
@@ -4624,7 +4943,7 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 				g.If(jen.Id(cookieRaw).Op("!=").Nil()).Block(
 					jen.Id(paramName + "__val").Op("=").Id(cookieRaw).Dot("Value"),
 				)
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id(paramName+"__val")))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id(paramName+"__val")))
 			case "body":
 				g.Var().Id(paramName).Add(typeToGoWithContext(ctx, pkg, ctx.Types, paramTypeID))
 				g.If(jen.Id("raw").Op(",").Id("ok").Op(":=").Id("__body").Index(jen.Lit(bindKey)).Op(";").Id("ok")).Block(
@@ -4793,9 +5112,8 @@ func (e *CodeEmitter) emitWiredWSAdapter(ctx *codegen.EmitContext, pkg *ir.Packa
 			)
 		}
 
-		for _, role := range fn.Wire.RequiredRoles {
-			roleLit := role
-			g.If(jen.Op("!").Id("__session").Dot("hasRole").Call(jen.Lit(roleLit))).Block(
+		if forbidden := wireForbiddenCondition(fn.Wire); forbidden != nil {
+			g.If(forbidden).Block(
 				jen.Return(jen.Nil(), jen.Id("WireStateForbidden")),
 			)
 		}
@@ -4836,9 +5154,21 @@ func (e *CodeEmitter) emitWiredWSAdapter(ctx *codegen.EmitContext, pkg *ir.Packa
 	}))
 }
 
-func decodeStringToGo(tt *ir.TypeTable, typID ir.TypID, expr *jen.Statement) *jen.Statement {
+func decodeStringToGo(ctx *codegen.EmitContext, pkg *ir.PackageContext, typID ir.TypID, expr *jen.Statement) *jen.Statement {
+	tt := ctx.Types
 	if typID == 0 {
 		return expr
+	}
+
+	if codegen.WireParamNeedsJSON(tt, typID) {
+		goType := typeToGoWithContext(ctx, pkg, tt, typID)
+		return jen.Func().Params().Add(goType).BlockFunc(func(g *jen.Group) {
+			g.Var().Id("v").Add(typeToGoWithContext(ctx, pkg, tt, typID))
+			g.If(jen.Id("raw").Op(":=").Add(expr).Op(";").Id("raw").Op("!=").Lit("")).Block(
+				jen.Id("_").Op("=").Qual("encoding/json", "Unmarshal").Call(jen.Index().Byte().Parens(jen.Id("raw")), jen.Op("&").Id("v")),
+			)
+			g.Return(jen.Id("v"))
+		}).Call()
 	}
 
 	ty, ok := tt.GetByID(typID)
@@ -5103,6 +5433,13 @@ func (e *CodeEmitter) emitVarDeclStmt(ctx *codegen.EmitContext, pkg *ir.PackageC
 							asConst = false
 						}
 					}
+
+					if rhs != nil {
+						if conv := e.coerceStructural(ctx, pkg, targetType, initType, rhs); conv != nil {
+							rhs = conv
+							asConst = false
+						}
+					}
 				}
 			}
 
@@ -5175,6 +5512,14 @@ func (e *CodeEmitter) emitVarDeclStmt(ctx *codegen.EmitContext, pkg *ir.PackageC
 	})
 }
 
+func (e *CodeEmitter) hasSessionParam() bool {
+	return e.currentFunc != nil && funcTakesSessionParam(e.currentFunc)
+}
+
+func funcTakesSessionParam(s *ir.FuncDeclStmt) bool {
+	return s.IsWired && (!isRawWire(s) || rawWireUsesSession(s))
+}
+
 func (e *CodeEmitter) emitFuncDeclStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, s *ir.FuncDeclStmt) {
 	if hasBuiltinAnnotation(s.Annotations) {
 		return
@@ -5206,13 +5551,13 @@ func (e *CodeEmitter) emitFuncDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 		}
 
 		params := make([]jen.Code, 0, len(s.Params)+1)
-		if s.IsWired && (!isRawWire(s) || rawWireUsesSession(s)) {
+		if funcTakesSessionParam(s) {
 			params = append(params, jen.Id("__session").Op("*").Id("fn____Session"))
 		}
 
 		for _, param := range s.Params {
 			paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
-			paramType := typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+			paramType := goParamType(ctx, pkg, ctx.Types, param)
 			params = append(params, jen.Id(paramName).Add(paramType))
 		}
 
@@ -5292,7 +5637,7 @@ func (e *CodeEmitter) emitExternDeclStmt(ctx *codegen.EmitContext, pkg *ir.Packa
 			paramNames := make([]jen.Code, len(fn.Params))
 			for i, param := range fn.Params {
 				paramName := param.Name.Name
-				paramType := typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+				paramType := goParamType(ctx, pkg, ctx.Types, param)
 				params[i] = jen.Id(paramName).Add(paramType)
 				paramNames[i] = jen.Id(paramName)
 			}
@@ -5551,7 +5896,7 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 			params := make([]jen.Code, len(fn.Params))
 			for i, param := range fn.Params {
 				paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
-				params[i] = jen.Id(paramName).Add(typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ))
+				params[i] = jen.Id(paramName).Add(goParamType(ctx, pkg, ctx.Types, param))
 			}
 
 			receiver := jen.Id("this").Op("*").Id(typeName)
@@ -5617,6 +5962,14 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 		})
 	}
 
+	if structNeedsStringer(s) {
+		e.withStmt(block, func() jen.Code {
+			return jen.Func().Params(jen.Id("this").Op("*").Id(typeName)).Id("String").Params().String().Block(
+				jen.Return(jen.Id("this").Dot("toString").Call()),
+			)
+		})
+	}
+
 	if !hasUserHashCode {
 		decl := s
 		e.emitAutogeneratedMarker(ctx, block)
@@ -5651,7 +6004,7 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 			params := make([]jen.Code, len(ctorRef.Params))
 			for i, param := range ctorRef.Params {
 				paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
-				params[i] = jen.Id(paramName).Add(typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ))
+				params[i] = jen.Id(paramName).Add(goParamType(ctx, pkg, ctx.Types, param))
 			}
 
 			returnType := jen.Op("*").Id(typeName)
@@ -5713,6 +6066,7 @@ func (e *CodeEmitter) emitEnumDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 			})
 		})
 
+		e.emitEnumMethods(ctx, pkg, f, block, s, jen.Id(enumName))
 		return
 	}
 
@@ -5782,28 +6136,35 @@ func (e *CodeEmitter) emitEnumDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 		)
 	})
 
+	e.emitEnumMethods(ctx, pkg, f, block, s, jen.Op("*").Id(enumName))
+}
+
+func (e *CodeEmitter) emitEnumMethods(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, s *ir.EnumDeclStmt, receiverType *jen.Statement) {
 	for _, method := range s.Methods {
 		methodDef := method
 		e.withStmt(block, func() jen.Code {
-			methodName := symName(ctx, methodDef.Name.Sym)
+			methodName := methodDef.Name.Name
 
 			params := make([]jen.Code, len(methodDef.Params))
 			for i, param := range methodDef.Params {
 				paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
-				paramType := typeToGoWithContext(ctx, pkg, ctx.Types, param.Type.Typ)
+				paramType := goParamType(ctx, pkg, ctx.Types, param)
 				params[i] = jen.Id(paramName).Add(paramType)
 			}
 
-			funcDecl := jen.Func().Params(jen.Id("this").Op("*").Id(enumName)).
+			funcDecl := jen.Func().Params(jen.Id("this").Add(receiverType.Clone())).
 				Id(methodName).Params(params...)
 
-			if methodDef.ReturnType.Typ != ctx.Types.TypNone() {
+			if methodDef.ReturnType != nil && methodDef.ReturnType.Typ != 0 && methodDef.ReturnType.Typ != ctx.Types.TypNone() {
 				returnType := typeToGoWithContext(ctx, pkg, ctx.Types, methodDef.ReturnType.Typ)
 				funcDecl = funcDecl.Add(returnType)
 			}
 
 			return funcDecl.BlockFunc(func(g *jen.Group) {
+				prevFunc := e.currentFunc
+				e.currentFunc = methodDef
 				e.emitBlock(ctx, pkg, f, g, methodDef.Body.Stmts)
+				e.currentFunc = prevFunc
 			})
 		})
 	}
@@ -5902,6 +6263,12 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 						forLoop = jen.For(jen.Id(inFirstVar).Op(",").Id("_").Op(":=").Range().Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)))
 					}
 				}
+			} else if ctx.Types.IsTypeOfKind(s.CondIn.IterExpr.GetType(), ir.TK_Chan) {
+				if inFirstVar == "_" {
+					forLoop = jen.For(jen.Range().Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)))
+				} else {
+					forLoop = jen.For(jen.Id(inFirstVar).Op(":=").Range().Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)))
+				}
 			} else {
 				if inFirstVar == "_" {
 					forLoop = jen.For(jen.Range().Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)))
@@ -5915,7 +6282,14 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 					g.Id(iterOptTemp).Op(":=").Add(e.buildExpr(ctx, pkg, f, s.CondIn.IterExpr)).Dot(iterNextMethod).Call()
 					g.If(jen.Id(iterOptTemp).Op("==").Nil()).Block(jen.Break())
 					if inFirstVar != "_" {
-						g.Id(inFirstVar).Op(":=").Op("*").Id(iterOptTemp)
+						var elem *jen.Statement = jen.Op("*").Id(iterOptTemp)
+						if erasedElem := iterableNextElemType(ctx, s.CondIn.IterExpr.GetType(), s.CondIn.IterNextSym); erasedElem != 0 {
+							if conv := convertErasedGenericReturn(ctx, pkg, erasedElem, typeOfSym(pkg, s.CondIn.InFirstVar.Sym), jen.Parens(jen.Op("*").Id(iterOptTemp))); conv != nil {
+								elem = conv
+							}
+						}
+
+						g.Id(inFirstVar).Op(":=").Add(elem)
 						g.Id("_").Op("=").Id(inFirstVar)
 					}
 				}
@@ -5937,6 +6311,11 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 					if inSecondVar != "" && inSecondVar != "_" && !isMap {
 						g.Id(inSecondVar).Op(":=").Id(indexVar)
 						g.Id("_").Op("=").Id(inSecondVar)
+					}
+
+					if inThirdVar != "" && inThirdVar != "_" && isMap {
+						g.Id(inThirdVar).Op(":=").Id(indexVar)
+						g.Id("_").Op("=").Id(inThirdVar)
 					}
 				}
 

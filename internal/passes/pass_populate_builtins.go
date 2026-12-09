@@ -26,6 +26,22 @@ const (
 	builtinErrorTypeCacheKey  = "builtin_error_typ"
 )
 
+func lookupPackageMember(pc *PassContext, target *ir.PackageContext, name string) (ir.SymID, bool) {
+	candidates := target.Scopes.LookupAll(target.Root, name)
+	if len(candidates) == 0 {
+		return 0, false
+	}
+
+	intrinsics, _ := pc.Cache[builtinIntrinsicsCacheKey].(map[ir.SymID]string)
+	for _, sym := range candidates {
+		if _, builtin := intrinsics[sym]; !builtin {
+			return sym, true
+		}
+	}
+
+	return candidates[0], true
+}
+
 func (p *PassPopulateBuiltins) Run(pc *PassContext) error {
 	var globals *ir.PackageContext
 	for _, pkg := range pc.Pkgs {

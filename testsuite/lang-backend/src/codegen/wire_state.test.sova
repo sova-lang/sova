@@ -1,0 +1,7 @@
+package langbackend/codegen on test
+
+test "wire state is available without wires" {
+    let s = WireState.Ok
+    assert s == WireState.Ok
+    assert WireState.Error != s
+}

@@ -96,20 +96,22 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 				}
 			}
 
-			target := jsgen.Id(recvName)
-			for _, fld := range s.Fields {
-				target = target.Dot(fld.Name)
+			buildTarget := func() *jsgen.Statement {
+				target := jsgen.Id(recvName)
+				for _, fld := range s.Fields {
+					target = target.Dot(fld.Name)
+				}
+
+				return target
 			}
 
-			e.jf.Add(target.Op(string(s.Op)).Add(e.buildExpr(ctx, pkg, f, s.Value)))
+			targetType := jsFieldChainType(ctx, pkg, s.Receiver.Sym, s.Fields)
+			e.jf.Add(jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, e.buildExpr(ctx, pkg, f, s.Value)))
 		}
 
 	case *ir.IndexAssignmentStmt:
 		if !topLevel {
-			recv := e.buildExpr(ctx, pkg, f, s.Receiver)
-			idx := e.buildExpr(ctx, pkg, f, s.Index)
-			rhs := e.buildExpr(ctx, pkg, f, s.Value)
-			e.jf.Add(recv.Index(idx).Op(string(s.Op)).Add(rhs))
+			e.jf.Add(e.buildIndexAssignment(ctx, pkg, f, s))
 		}
 
 	case *ir.IfStmt:
@@ -126,30 +128,12 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 
 	case *ir.BreakStmt:
 		if !topLevel {
-			if s.Depth > 1 {
-				label := e.getLoopLabel(s.Depth)
-				if label != "" {
-					e.jf.Add(jsgen.Break(label))
-				} else {
-					e.jf.Add(jsgen.Break())
-				}
-			} else {
-				e.jf.Add(jsgen.Break())
-			}
+			e.jf.Add(jsgen.Break(e.targetLoopLabel(s.Depth)))
 		}
 
 	case *ir.ContinueStmt:
 		if !topLevel {
-			if s.Depth > 1 {
-				label := e.getLoopLabel(s.Depth)
-				if label != "" {
-					e.jf.Add(jsgen.Continue(label))
-				} else {
-					e.jf.Add(jsgen.Continue())
-				}
-			} else {
-				e.jf.Add(jsgen.Continue())
-			}
+			e.jf.Add(jsgen.Continue(e.targetLoopLabel(s.Depth)))
 		}
 
 	case *ir.ForStmt:
@@ -163,6 +147,15 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 	default:
 		panic(fmt.Sprintf("javascript codegen: unhandled top-level statement type %T", st))
 	}
+}
+
+func (e *CodeEmitter) buildIndexAssignment(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.IndexAssignmentStmt) *jsgen.Statement {
+	buildTarget := func() *jsgen.Statement {
+		return e.buildExpr(ctx, pkg, f, s.Receiver).Index(e.buildExpr(ctx, pkg, f, s.Index))
+	}
+
+	targetType := jsElementType(ctx, s.Receiver.GetType())
+	return jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, e.buildExpr(ctx, pkg, f, s.Value))
 }
 
 func (e *CodeEmitter) emitVarDecl(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.VarDeclStmt, topLevel bool) {
@@ -294,7 +287,7 @@ func (e *CodeEmitter) emitFuncDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 
 	params := make([]string, len(s.Params))
 	for i, param := range s.Params {
-		paramName := symNameWithUnused(ctx, pkg, param.Name.Sym)
+		paramName := jsParamName(ctx, pkg, param)
 		params[i] = paramName
 	}
 
@@ -364,7 +357,7 @@ func (e *CodeEmitter) emitFrontendWireImpl(ctx *codegen.EmitContext, pkg *ir.Pac
 
 	params := make([]string, len(s.Params))
 	for i, param := range s.Params {
-		params[i] = symNameWithUnused(ctx, pkg, param.Name.Sym)
+		params[i] = jsParamName(ctx, pkg, param)
 	}
 
 	prevFunc := e.currentFunc
@@ -590,7 +583,12 @@ func (e *CodeEmitter) buildSwitchStmt(ctx *codegen.EmitContext, pkg *ir.PackageC
 		}
 
 		if len(c.Values) > 0 {
-			switchBuilder.Case(e.buildExpr(ctx, pkg, f, c.Values[0]), caseBody...)
+			values := make([]*jsgen.Statement, len(c.Values))
+			for i, value := range c.Values {
+				values[i] = e.buildExpr(ctx, pkg, f, value)
+			}
+
+			switchBuilder.CaseOf(values, caseBody...)
 		}
 	}
 
@@ -639,7 +637,7 @@ func (e *CodeEmitter) emitGuardStmt(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		return
 	}
 
-	notCond := jsgen.Unary("!", e.buildExpr(ctx, pkg, f, s.Cond))
+	notCond := e.buildGuardFailCondition(ctx, pkg, f, s)
 
 	var guardBody []jsgen.Code
 	if len(s.Returns) == 0 {
@@ -656,6 +654,15 @@ func (e *CodeEmitter) emitGuardStmt(ctx *codegen.EmitContext, pkg *ir.PackageCon
 	}
 
 	e.jf.Add(jsgen.If(notCond).Block(guardBody...).ToStatement())
+}
+
+func (e *CodeEmitter) buildGuardFailCondition(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.GuardStmt) *jsgen.Statement {
+	cond := e.buildExpr(ctx, pkg, f, s.Cond)
+	if s.Cond.GetType() == ctx.Types.PrimBool() {
+		return jsgen.Unary("!", cond.Parens())
+	}
+
+	return cond.Parens().Op("==").Add(jsgen.Null()).Parens()
 }
 
 func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.ForStmt, topLevel bool) {
@@ -730,19 +737,26 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 			body = append(body, e.buildStmtAsCode(ctx, pkg, f, stmt))
 		}
 
-		if isIterable {
+		if ctx.Types.IsTypeOfKind(s.CondIn.IterExpr.GetType(), ir.TK_Chan) {
+			e.usesChanRuntime = true
+			loopStmt = buildChanLoop(iterExpr, inFirstVar, body)
+		} else if isIterable {
 			loopStmt = e.buildIterableLoop(ctx, s, iterExpr, inFirstVar, inSecondVar, body)
 		} else if isMap {
-			if inSecondVar != "" {
+			if s.CondIn.InThirdVar != nil {
+				inThirdVar := symNameWithUnused(ctx, pkg, s.CondIn.InThirdVar.Sym)
+				destructVars := jsForInMapIndexedDestructure(inFirstVar, inSecondVar, inThirdVar)
+				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr).Dot("entries").Call()), nil, nil).Block(body...)
+			} else if inSecondVar != "" {
 				destructVars := jsForInDestructure(inFirstVar, inSecondVar)
 				loopStmt = jsgen.For(
-					jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr)),
+					jsgen.Const(destructVars).Op("of").Add(jsMapEntries(ctx, s.CondIn.IterExpr.GetType(), iterExpr)),
 					nil,
 					nil,
 				).Block(body...)
 			} else {
 				loopStmt = jsgen.For(
-					jsgen.Const(inFirstVar).Op("of").Add(jsgen.Id("Object").Dot("keys").Call(iterExpr)),
+					jsgen.Const(inFirstVar).Op("of").Add(jsMapKeys(ctx, s.CondIn.IterExpr.GetType(), iterExpr)),
 					nil,
 					nil,
 				).Block(body...)
@@ -772,6 +786,38 @@ func (e *CodeEmitter) emitForStmt(ctx *codegen.EmitContext, pkg *ir.PackageConte
 	}
 
 	e.jf.Add(loopStmt)
+}
+
+func jsMapKeyIsNumeric(ctx *codegen.EmitContext, mapType ir.TypID) bool {
+	t, ok := ctx.Types.GetByID(mapType)
+	if !ok || t.Kind != ir.TK_Map {
+		return false
+	}
+
+	key, ok := ctx.Types.GetByID(t.KeyType)
+	if !ok {
+		return false
+	}
+
+	return key.Kind == ir.TK_PrimitiveInt || key.Kind == ir.TK_PrimitiveByte || key.Kind == ir.TK_PrimitiveFloat
+}
+
+func jsMapEntries(ctx *codegen.EmitContext, mapType ir.TypID, mapExpr *jsgen.Statement) *jsgen.Statement {
+	entries := jsgen.Id("Object").Dot("entries").Call(mapExpr)
+	if jsMapKeyIsNumeric(ctx, mapType) {
+		return entries.Dot("map").Call(jsgen.Raw("([__k, __v]) => [Number(__k), __v]"))
+	}
+
+	return entries
+}
+
+func jsMapKeys(ctx *codegen.EmitContext, mapType ir.TypID, mapExpr *jsgen.Statement) *jsgen.Statement {
+	keys := jsgen.Id("Object").Dot("keys").Call(mapExpr)
+	if jsMapKeyIsNumeric(ctx, mapType) {
+		return keys.Dot("map").Call(jsgen.Id("Number"))
+	}
+
+	return keys
 }
 
 func (e *CodeEmitter) buildIterableLoop(ctx *codegen.EmitContext, s *ir.ForStmt, iterExpr *jsgen.Statement, inFirstVar, inSecondVar string, body []jsgen.Code) *jsgen.Statement {
@@ -875,14 +921,21 @@ func (e *CodeEmitter) buildForStmt(ctx *codegen.EmitContext, pkg *ir.PackageCont
 			body = append(body, e.buildStmtAsCode(ctx, pkg, f, stmt))
 		}
 
-		if isIterable {
+		if ctx.Types.IsTypeOfKind(s.CondIn.IterExpr.GetType(), ir.TK_Chan) {
+			e.usesChanRuntime = true
+			loopStmt = buildChanLoop(iterExpr, inFirstVar, body)
+		} else if isIterable {
 			loopStmt = e.buildIterableLoop(ctx, s, iterExpr, inFirstVar, inSecondVar, body)
 		} else if isMap {
-			if inSecondVar != "" {
+			if s.CondIn.InThirdVar != nil {
+				inThirdVar := symNameWithUnused(ctx, pkg, s.CondIn.InThirdVar.Sym)
+				destructVars := jsForInMapIndexedDestructure(inFirstVar, inSecondVar, inThirdVar)
+				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr).Dot("entries").Call()), nil, nil).Block(body...)
+			} else if inSecondVar != "" {
 				destructVars := jsForInDestructure(inFirstVar, inSecondVar)
-				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsgen.Id("Object").Dot("entries").Call(iterExpr)), nil, nil).Block(body...)
+				loopStmt = jsgen.For(jsgen.Const(destructVars).Op("of").Add(jsMapEntries(ctx, s.CondIn.IterExpr.GetType(), iterExpr)), nil, nil).Block(body...)
 			} else {
-				loopStmt = jsgen.For(jsgen.Const(inFirstVar).Op("of").Add(jsgen.Id("Object").Dot("keys").Call(iterExpr)), nil, nil).Block(body...)
+				loopStmt = jsgen.For(jsgen.Const(inFirstVar).Op("of").Add(jsMapKeys(ctx, s.CondIn.IterExpr.GetType(), iterExpr)), nil, nil).Block(body...)
 			}
 		} else {
 			if inSecondVar != "" {
@@ -960,7 +1013,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		}
 
 		if embedTy.Extern.IsExtern {
-			parentClass = embedTy.Struct.Name
+			parentClass = e.externConstructorName(ctx, embedSym.Typ)
 		} else {
 			parentClass = symName(ctx, ref.Sym)
 		}
@@ -1111,7 +1164,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 				params += ", "
 			}
 
-			params += symNameWithUnused(ctx, pkg, param.Name.Sym)
+			params += jsParamName(ctx, pkg, param)
 		}
 
 		prefix := ""
@@ -1179,7 +1232,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		params := make([]string, len(ctor.Params))
 		argRefs := make([]*jsgen.Statement, len(ctor.Params))
 		for j, param := range ctor.Params {
-			params[j] = symNameWithUnused(ctx, pkg, param.Name.Sym)
+			params[j] = jsParamName(ctx, pkg, param)
 			argRefs[j] = jsgen.Id(params[j])
 		}
 
@@ -1293,7 +1346,7 @@ func (e *CodeEmitter) emitEnumDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 					params += ", "
 				}
 
-				params += symNameWithUnused(ctx, pkg, param.Name.Sym)
+				params += jsParamName(ctx, pkg, param)
 			}
 
 			sb.WriteString(fmt.Sprintf("  %s(%s) {\n", methodName, params))
@@ -1455,12 +1508,13 @@ func (e *CodeEmitter) buildStmtAsCode(ctx *codegen.EmitContext, pkg *ir.PackageC
 		return jsgen.DestructArray(kind, names, e.buildExpr(ctx, pkg, f, s.Init))
 
 	case *ir.BreakStmt:
-		return jsgen.Break()
+		return jsgen.Break(e.targetLoopLabel(s.Depth))
 
 	case *ir.ContinueStmt:
-		return jsgen.Continue()
+		return jsgen.Continue(e.targetLoopLabel(s.Depth))
+
 	case *ir.GuardStmt:
-		notCond := jsgen.Unary("!", e.buildExpr(ctx, pkg, f, s.Cond))
+		notCond := e.buildGuardFailCondition(ctx, pkg, f, s)
 
 		var guardBody []jsgen.Code
 		if len(s.Returns) == 0 {
@@ -1528,19 +1582,28 @@ func (e *CodeEmitter) buildStmtAsCode(ctx *codegen.EmitContext, pkg *ir.PackageC
 			}
 		}
 
-		target := jsgen.Id(recvName)
-		for _, fld := range s.Fields {
-			target = target.Dot(fld.Name)
+		buildTarget := func() *jsgen.Statement {
+			target := jsgen.Id(recvName)
+			for _, fld := range s.Fields {
+				target = target.Dot(fld.Name)
+			}
+
+			return target
 		}
 
-		return target.Op(string(s.Op)).Add(e.buildExpr(ctx, pkg, f, s.Value))
+		targetType := jsFieldChainType(ctx, pkg, s.Receiver.Sym, s.Fields)
+		return jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, e.buildExpr(ctx, pkg, f, s.Value))
 
 	case *ir.IndexAssignmentStmt:
-		recv := e.buildExpr(ctx, pkg, f, s.Receiver)
-		idx := e.buildExpr(ctx, pkg, f, s.Index)
-		rhs := e.buildExpr(ctx, pkg, f, s.Value)
-		return recv.Index(idx).Op(string(s.Op)).Add(rhs)
+		return e.buildIndexAssignment(ctx, pkg, f, s)
 
+	case *ir.BlockStmt:
+		var body []jsgen.Code
+		for _, inner := range s.Stmts {
+			body = append(body, e.buildStmtAsCode(ctx, pkg, f, inner))
+		}
+
+		return jsgen.BlockOf(body...)
 	case *ir.IfStmt:
 		return e.buildIfStmt(ctx, pkg, f, s)
 	case *ir.SwitchStmt:
@@ -1573,6 +1636,15 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		orig    string
 		binding string
 		bindKey string
+		json    bool
+	}
+
+	stringify := func(b paramBinding) string {
+		if b.json {
+			return "JSON.stringify(" + b.mangled + ")"
+		}
+
+		return "String(" + b.mangled + ")"
 	}
 
 	var bindings []paramBinding
@@ -1587,11 +1659,17 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 			b = "path"
 		}
 
+		var paramTyp ir.TypID
+		if param.Type != nil {
+			paramTyp = param.Type.Typ
+		}
+
 		bindings = append(bindings, paramBinding{
 			mangled: symNameWithUnused(ctx, pkg, param.Name.Sym),
 			orig:    param.Name.Name,
 			binding: b,
 			bindKey: key,
+			json:    codegen.WireParamNeedsJSON(ctx.Types, paramTyp),
 		})
 	}
 
@@ -1638,7 +1716,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		}
 
 		placeholder := ":" + a
-		repl := "${encodeURIComponent(String(" + binding.mangled + "))}"
+		repl := "${encodeURIComponent(" + stringify(binding) + ")}"
 		rawPath = strings.ReplaceAll(rawPath, placeholder, repl)
 	}
 
@@ -1687,7 +1765,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 	if len(queryBound) > 0 {
 		sb.WriteString("  const __qs = new URLSearchParams();\n")
 		for _, b := range queryBound {
-			sb.WriteString(fmt.Sprintf("  __qs.set(%q, String(%s));\n", b.bindKey, b.mangled))
+			sb.WriteString(fmt.Sprintf("  __qs.set(%q, %s);\n", b.bindKey, stringify(b)))
 		}
 
 		sb.WriteString("  const __qsStr = __qs.toString();\n")
@@ -1696,7 +1774,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 
 	sb.WriteString("  const __headers = {};\n")
 	for _, b := range headerBound {
-		sb.WriteString(fmt.Sprintf("  __headers[%q] = String(%s);\n", b.bindKey, b.mangled))
+		sb.WriteString(fmt.Sprintf("  __headers[%q] = %s;\n", b.bindKey, stringify(b)))
 	}
 
 	typedKind := stubTypedResponseKind(ctx, s)
@@ -1859,16 +1937,58 @@ func (e *CodeEmitter) emitWiredVarStub(ctx *codegen.EmitContext, pkg *ir.Package
 		sb.WriteString(fmt.Sprintf("// Wired var %s %s -> %s\n", method, rawPath, orig))
 	}
 
+	cacheName := funcName + "__cache"
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("let %s = null;\n", cacheName))
+	}
+
 	sb.WriteString(fmt.Sprintf("async function %s() {\n", funcName))
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("  if (%s !== null) return %s.value;\n", cacheName, cacheName))
+	}
+
 	sb.WriteString("  const __base = (typeof process !== 'undefined' && process.env && process.env.WIRE_BACKEND) || window.WIRE_BACKEND || window.location.origin || '';\n")
 	sb.WriteString(fmt.Sprintf("  const __url = __base + `%s`;\n", rawPath))
 	sb.WriteString(fmt.Sprintf("  const __opts = { method: %q, credentials: 'include', headers: {} };\n", method))
 	sb.WriteString(fmt.Sprintf("  const __res = await __sovaWireCall({ fnName: %q, method: %q, url: __url, opts: __opts });\n", orig, method))
-	sb.WriteString(fmt.Sprintf("  if (!__res.ok) { return [__sovaReify(null, %s), __res.status === 401 ? 1 : __res.status === 403 ? 2 : __res.status === 404 ? 3 : 4]; }\n", varDesc))
+	sb.WriteString(fmt.Sprintf("  if (!__res.ok) { return __sovaReify(null, %s); }\n", varDesc))
 	sb.WriteString("  const __data = await __res.json();\n")
-	sb.WriteString(fmt.Sprintf("  return [__sovaReify(__data.value, %s), __data.state];\n", varDesc))
+	sb.WriteString(fmt.Sprintf("  const __value = __sovaReify(__data.value, %s);\n", varDesc))
+	if s.IsConst {
+		sb.WriteString(fmt.Sprintf("  %s = { value: __value };\n", cacheName))
+	}
+
+	sb.WriteString("  return __value;\n")
 	sb.WriteString("}")
 	e.jf.Add(jsgen.Raw(sb.String()))
+}
+
+func jsForInMapIndexedDestructure(key, value, index string) string {
+	hole := func(name string) string {
+		if name == "_" {
+			return ""
+		}
+
+		return name
+	}
+
+	return "[" + hole(index) + ", [" + hole(key) + ", " + hole(value) + "]]"
+}
+
+func buildChanLoop(chanExpr *jsgen.Statement, valueVar string, body []jsgen.Code) *jsgen.Statement {
+	okName := "__sovaChanOk_" + valueVar
+	target := valueVar
+	if valueVar == "_" {
+		okName = "__sovaChanOk"
+		target = ""
+	}
+
+	inner := []jsgen.Code{
+		jsgen.Raw(fmt.Sprintf("const [%s, %s] = await ", target, okName)).Add(chanExpr).Add(jsgen.Raw(".recv()")),
+		jsgen.Raw(fmt.Sprintf("if (!%s) break;", okName)),
+	}
+
+	return jsgen.While(jsgen.Lit(true)).Block(append(inner, body...)...)
 }
 
 func jsForInDestructure(a, b string) string {

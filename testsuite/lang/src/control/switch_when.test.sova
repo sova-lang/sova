@@ -1,0 +1,108 @@
+package langsuite/control on test
+
+func switchLabel(n: int): string {
+    let r = ""
+    switch n {
+        case 1, 2:
+            r = r + "a"
+        case 3:
+            r = r + "b"
+        default:
+            r = r + "c"
+    }
+    return r
+}
+
+func switchScoped(s: string): int {
+    switch s {
+        case "a", "b":
+            let v = 1
+            return v
+        case "c":
+            let v = 2
+            return v
+    }
+    return 0
+}
+
+let whenCalls = 0
+
+func nextWhenValue(): int {
+    whenCalls += 1
+    return whenCalls
+}
+
+func whenLabel(n: int): string {
+    return when n {
+        1, 2 => "small"
+        3 => "three"
+        _ => "big"
+    }
+}
+
+func whenCondition(n: int): string {
+    return when true {
+        n < 0 => "neg"
+        n == 0 => "zero"
+        _ => "pos"
+    }
+}
+
+func whenImpure(): string {
+    return when nextWhenValue() {
+        1 => "one"
+        2, 3 => "two-three"
+        _ => "many"
+    }
+}
+
+test "switch does not fall through" {
+    assert switchLabel(1) == "a"
+    assert switchLabel(3) == "b"
+    assert switchLabel(9) == "c"
+}
+
+test "switch matches every listed value" {
+    assert switchLabel(2) == "a"
+    assert switchScoped("b") == 1
+    assert switchScoped("c") == 2
+    assert switchScoped("z") == 0
+}
+
+test "switch inside loop with continue" {
+    let hits = 0
+    for i in 0..5 {
+        switch i {
+            case 2:
+                continue
+            case 4:
+                hits += 10
+        }
+        hits += 1
+    }
+    assert hits == 14
+}
+
+test "when with several arms" {
+    assert whenLabel(1) == "small"
+    assert whenLabel(2) == "small"
+    assert whenLabel(3) == "three"
+    assert whenLabel(7) == "big"
+}
+
+test "when on true selects first matching condition" {
+    assert whenCondition(-4) == "neg"
+    assert whenCondition(0) == "zero"
+    assert whenCondition(5) == "pos"
+}
+
+test "when evaluates its subject once" {
+    let first = whenImpure()
+    let second = whenImpure()
+    let third = whenImpure()
+    let fourth = whenImpure()
+    assert first == "one"
+    assert second == "two-three"
+    assert third == "two-three"
+    assert fourth == "many"
+}

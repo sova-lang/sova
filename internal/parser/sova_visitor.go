@@ -119,6 +119,9 @@ type SovaVisitor interface {
 	// Visit a parse tree produced by SovaParser#wireOption.
 	VisitWireOption(ctx *WireOptionContext) interface{}
 
+	// Visit a parse tree produced by SovaParser#wireRoleSet.
+	VisitWireRoleSet(ctx *WireRoleSetContext) interface{}
+
 	// Visit a parse tree produced by SovaParser#funcParamList.
 	VisitFuncParamList(ctx *FuncParamListContext) interface{}
 
@@ -226,6 +229,9 @@ type SovaVisitor interface {
 
 	// Visit a parse tree produced by SovaParser#ComposableSwitchChild.
 	VisitComposableSwitchChild(ctx *ComposableSwitchChildContext) interface{}
+
+	// Visit a parse tree produced by SovaParser#composableChildStmt.
+	VisitComposableChildStmt(ctx *ComposableChildStmtContext) interface{}
 
 	// Visit a parse tree produced by SovaParser#methodName.
 	VisitMethodName(ctx *MethodNameContext) interface{}
@@ -496,6 +502,12 @@ type SovaVisitor interface {
 
 	// Visit a parse tree produced by SovaParser#assignmentOp.
 	VisitAssignmentOp(ctx *AssignmentOpContext) interface{}
+
+	// Visit a parse tree produced by SovaParser#shiftRightOp.
+	VisitShiftRightOp(ctx *ShiftRightOpContext) interface{}
+
+	// Visit a parse tree produced by SovaParser#shiftRightAssignOp.
+	VisitShiftRightAssignOp(ctx *ShiftRightAssignOpContext) interface{}
 
 	// Visit a parse tree produced by SovaParser#literal.
 	VisitLiteral(ctx *LiteralContext) interface{}

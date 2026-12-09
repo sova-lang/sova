@@ -263,6 +263,11 @@ func (p *PassResolveTypeRefs) resolveStmts(tt *ir.TypeTable, stmts []ir.Stmt) {
 		case *ir.TypeAliasStmt:
 			_ = p.resolveAlias(tt, p.currentPkgPath, s.Name.Name)
 		case *ir.InterfaceDeclStmt:
+			prevMap := p.genericParamMap
+			if len(s.TypeParams) > 0 {
+				p.genericParamMap = mergeGenericParams(prevMap, p.currentPkgPath+":"+s.Name.Name, s.TypeParams, tt)
+			}
+
 			for _, sig := range s.Methods {
 				if sig.ReturnType != nil {
 					sig.ReturnType.Typ = p.resolveTypeRef(tt, sig.ReturnType)
@@ -274,6 +279,8 @@ func (p *PassResolveTypeRefs) resolveStmts(tt *ir.TypeTable, stmts []ir.Stmt) {
 					}
 				}
 			}
+
+			p.genericParamMap = prevMap
 
 		case *ir.EnumDeclStmt:
 
@@ -376,6 +383,16 @@ func (p *PassResolveTypeRefs) resolveStmts(tt *ir.TypeTable, stmts []ir.Stmt) {
 			p.resolveStmts(tt, ir.BlockStmts(s.Body))
 		case *ir.TestDeclStmt:
 			p.resolveStmts(tt, ir.BlockStmts(s.Body))
+		case *ir.GroupDeclStmt:
+			p.resolveStmts(tt, s.Body)
+		case *ir.SetupStmt:
+			p.resolveStmts(tt, ir.BlockStmts(s.Body))
+		case *ir.TeardownStmt:
+			p.resolveStmts(tt, ir.BlockStmts(s.Body))
+		case *ir.AsSessionStmt:
+			p.resolveStmts(tt, ir.BlockStmts(s.Body))
+		case *ir.AssertStmt:
+			p.resolveExpr(tt, s.Expr)
 		case *ir.GoStmt:
 			if s.Call != nil {
 				p.resolveExpr(tt, s.Call)
@@ -675,11 +692,11 @@ func (p *PassResolveTypeRefs) resolveTypeRef(tt *ir.TypeTable, tr *ir.TypeRef) i
 
 		for _, kind := range []string{"struct", "interface", "enum"} {
 			if id, ok := lookup.GetByType(ir.TypeKey(kind + ":" + lookupPkg + ":" + tr.CustomName)); ok {
-				return id
+				return instantiateTypeRef(tt, id, tr)
 			}
 
 			if id, ok := lookup.GetByType(ir.TypeKey(kind + "::" + tr.CustomName)); ok {
-				return id
+				return instantiateTypeRef(tt, id, tr)
 			}
 		}
 
@@ -711,6 +728,23 @@ func (p *PassResolveTypeRefs) resolveTypeRef(tt *ir.TypeTable, tr *ir.TypeRef) i
 	default:
 		return 0
 	}
+}
+
+func instantiateTypeRef(tt *ir.TypeTable, base ir.TypID, tr *ir.TypeRef) ir.TypID {
+	if len(tr.TypeArgs) == 0 {
+		return base
+	}
+
+	args := make([]ir.TypID, len(tr.TypeArgs))
+	for i, argRef := range tr.TypeArgs {
+		if argRef == nil {
+			return base
+		}
+
+		args[i] = argRef.Typ
+	}
+
+	return tt.InstanceOf(base, args)
 }
 
 func (p *PassResolveTypeRefs) resolveAlias(tt *ir.TypeTable, pkgPath, name string) ir.TypID {

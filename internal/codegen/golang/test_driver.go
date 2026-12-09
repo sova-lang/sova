@@ -399,15 +399,15 @@ func (e *CodeEmitter) emitAssertStmt(ctx *codegen.EmitContext, pkg *ir.PackageCo
 
 	if bin, ok := s.Expr.(*ir.BinaryExpr); ok && isComparisonOp(bin.Op) {
 		e.withStmt(block, func() jen.Code {
-			lhs := e.buildExpr(ctx, pkg, f, bin.Left)
-			rhs := e.buildExpr(ctx, pkg, f, bin.Right)
-			cond := e.buildExpr(ctx, pkg, f, s.Expr)
-			return jen.Func().Params().Block(
-				jen.Var().Id("__lhs").Any().Op("=").Add(lhs),
-				jen.Var().Id("__rhs").Any().Op("=").Add(rhs),
-				jen.Id("_").Op("=").Id("__lhs"),
-				jen.Id("_").Op("=").Id("__rhs"),
-				jen.If(jen.Op("!").Parens(cond)).Block(
+			return jen.Func().Params().BlockFunc(func(g *jen.Group) {
+				lhs := e.bindAssertOperand(ctx, pkg, f, g, bin.Left, "__lhsValue")
+				rhs := e.bindAssertOperand(ctx, pkg, f, g, bin.Right, "__rhsValue")
+				cond := e.buildExpr(ctx, pkg, f, s.Expr)
+				delete(e.exprOverrides, bin.Left)
+				delete(e.exprOverrides, bin.Right)
+				g.Var().Id("__lhs").Any().Op("=").Add(lhs)
+				g.Var().Id("__rhs").Any().Op("=").Add(rhs)
+				g.If(jen.Op("!").Parens(cond)).Block(
 					jen.Id("__t").Dot("recordCompareFailureV").Call(
 						jen.Lit(source),
 						jen.Id("__lhs"),
@@ -415,8 +415,8 @@ func (e *CodeEmitter) emitAssertStmt(ctx *codegen.EmitContext, pkg *ir.PackageCo
 						jen.Lit(location),
 						buildVarsMap(),
 					),
-				),
-			).Call()
+				)
+			}).Call()
 		})
 		return
 	}
@@ -427,6 +427,39 @@ func (e *CodeEmitter) emitAssertStmt(ctx *codegen.EmitContext, pkg *ir.PackageCo
 			jen.Id("__t").Dot("recordFailureV").Call(jen.Lit(source), jen.Lit(location), buildVarsMap()),
 		)
 	})
+}
+
+func (e *CodeEmitter) bindAssertOperand(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, g *jen.Group, operand ir.Expr, name string) jen.Code {
+	value := e.buildExpr(ctx, pkg, f, operand)
+	if isSideEffectFree(operand) {
+		return value
+	}
+
+	if operand.GetType() != 0 {
+		g.Var().Id(name).Add(typeToGoWithContext(ctx, pkg, ctx.Types, operand.GetType())).Op("=").Add(value)
+	} else {
+		g.Id(name).Op(":=").Add(value)
+	}
+
+	if e.exprOverrides == nil {
+		e.exprOverrides = map[ir.Expr]string{}
+	}
+
+	e.exprOverrides[operand] = name
+	return jen.Id(name)
+}
+
+func isSideEffectFree(expr ir.Expr) bool {
+	switch x := expr.(type) {
+	case *ir.LitInt, *ir.LitFloat, *ir.LitString, *ir.LitChar, *ir.LitBool, *ir.LitNone, *ir.VarRef, *ir.EnumValueExpr:
+		return true
+	case *ir.GroupedExpr:
+		return isSideEffectFree(x.Expr)
+	case *ir.UnaryExpr:
+		return isSideEffectFree(x.Expr)
+	}
+
+	return false
 }
 
 type capturedVar struct {
@@ -452,10 +485,8 @@ func collectAssertVars(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.F
 			}
 
 			if pkg != nil && x.Ref.Sym != 0 {
-				if sym, ok := pkg.Syms.GetByID(x.Ref.Sym); ok {
-					if sym.Kind != ir.SK_Variable {
-						return
-					}
+				if sym, ok := pkg.Syms.GetByID(x.Ref.Sym); !ok || sym.Kind != ir.SK_Variable {
+					return
 				}
 			}
 

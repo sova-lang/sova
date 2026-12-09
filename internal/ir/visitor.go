@@ -16,6 +16,9 @@ type HirVisitor struct {
 	diag      *diag.DiagnosticsBag
 	nodeAlloc *IdAlloc
 	tokens    *antlr.CommonTokenStream
+
+	composableFlowDepth int
+	annotationUses      []NameRef
 }
 
 func NewVisitor(filename string, nodeAlloc *IdAlloc, diag *diag.DiagnosticsBag) *HirVisitor {
@@ -348,6 +351,7 @@ func (v *HirVisitor) VisitFile(ctx *parser.FileContext) any {
 		Side:    SideSpec{Kind: SideShared},
 	}
 
+	v.annotationUses = nil
 	if fh := ctx.FileHeader(); fh != nil {
 		if hi, ok := v.Visit(fh).(*fileHeaderOut); ok && hi != nil {
 			f.Package = hi.pkg
@@ -365,6 +369,7 @@ func (v *HirVisitor) VisitFile(ctx *parser.FileContext) any {
 	}
 
 	f.Statements = flattenWireGroups(f.Statements)
+	f.AnnotationUses = v.annotationUses
 	return f
 }
 
@@ -453,6 +458,10 @@ func (v *HirVisitor) VisitStmt(ctx *parser.StmtContext) any {
 
 	if ex := ctx.ExprStmt(); ex != nil {
 		return v.Visit(ex)
+	}
+
+	if cs := ctx.ComposableChildStmt(); cs != nil {
+		return v.Visit(cs)
 	}
 
 	if is := ctx.IfStmt(); is != nil {
@@ -878,7 +887,7 @@ func (v *HirVisitor) VisitWireRulesetStmt(ctx *parser.WireRulesetStmtContext) an
 	if opts := ctx.WireOptions(); opts != nil {
 		for _, o := range opts.AllWireOption() {
 			key := o.ID().GetSymbol().GetText()
-			rs.Options[key] = v.parseWireOptionValue(o.Expr())
+			rs.Options[key] = v.buildWireOption(o)
 		}
 	}
 
@@ -895,7 +904,7 @@ func (v *HirVisitor) buildWireSpec(ws parser.IWireSpecContext) *WireSpec {
 	if opts := ws.WireOptions(); opts != nil {
 		for _, o := range opts.AllWireOption() {
 			key := o.ID().GetSymbol().GetText()
-			spec.Options[key] = v.parseWireOptionValue(o.Expr())
+			spec.Options[key] = v.buildWireOption(o)
 		}
 	}
 
@@ -942,13 +951,7 @@ func mergeWireSpec(child, group *WireSpec) *WireSpec {
 	}
 
 	if child == nil {
-		out := &WireSpec{Options: map[string]WireOptValue{}}
-
-		for k, v := range group.Options {
-			out.Options[k] = v
-		}
-
-		return out
+		child = &WireSpec{}
 	}
 
 	if child.Options == nil {
@@ -959,6 +962,10 @@ func mergeWireSpec(child, group *WireSpec) *WireSpec {
 		if _, has := child.Options[k]; !has {
 			child.Options[k] = v
 		}
+	}
+
+	if group.Ruleset != "" {
+		child.GroupRulesets = append(child.GroupRulesets, group.Ruleset)
 	}
 
 	return child
@@ -1063,34 +1070,134 @@ func (v *HirVisitor) VisitVarDeclTarget(ctx *parser.VarDeclTargetContext) any {
 	return target
 }
 
+func (v *HirVisitor) buildWireOption(o parser.IWireOptionContext) WireOptValue {
+	var value WireOptValue
+	switch {
+	case o.WireRoleSet() != nil:
+		value = v.parseWireRoleSet(o.WireRoleSet())
+		value.Span = v.spanFromCtx(o.WireRoleSet())
+	case o.Expr() != nil:
+		value = v.parseWireOptionValue(o.Expr())
+		value.Span = v.spanFromCtx(o.Expr())
+	}
+
+	value.NameSpan = v.spanFromTok(o.ID().GetSymbol())
+	if o.Expr() == nil && o.WireRoleSet() == nil {
+		value.Span = value.NameSpan
+	}
+
+	return value
+}
+
+func (v *HirVisitor) parseWireRoleSet(ctx parser.IWireRoleSetContext) WireOptValue {
+	mode := ""
+	if id := ctx.ID(); id != nil {
+		mode = id.GetText()
+	} else if anyTok := ctx.ANY(); anyTok != nil {
+		mode = anyTok.GetText()
+	}
+
+	if (mode != "all" && mode != "any") || ctx.Expr() == nil {
+		return WireOptValue{}
+	}
+
+	arr, ok := v.Visit(ctx.Expr()).(*ArrayLiteral)
+	if !ok {
+		return WireOptValue{}
+	}
+
+	strs, ok := stringLiteralElems(arr)
+	if !ok {
+		return WireOptValue{}
+	}
+
+	return WireOptValue{Kind: WireOptRoleSet, Strs: strs, AllOf: mode == "all"}
+}
+
 func (v *HirVisitor) parseWireOptionValue(exprCtx parser.IExprContext) WireOptValue {
 	if exprCtx == nil {
 		return WireOptValue{}
 	}
 
-	res := v.Visit(exprCtx)
+	return wireOptionFromExpr(v.Visit(exprCtx))
+}
+
+func wireOptionFromExpr(res any) WireOptValue {
 	switch lit := res.(type) {
+	case *GroupedExpr:
+		return wireOptionFromExpr(lit.Expr)
+
 	case *LitString:
 		return WireOptValue{Kind: WireOptString, Str: lit.Value}
 
 	case *LitInt:
 		return WireOptValue{Kind: WireOptInt, Int: lit.Value}
 
+	case *UnaryExpr:
+		if inner, ok := lit.Expr.(*LitInt); ok && lit.Op == OpSub {
+			return WireOptValue{Kind: WireOptInt, Int: -inner.Value}
+		}
+
 	case *LitBool:
 		return WireOptValue{Kind: WireOptBool, Bool: lit.Value}
 
 	case *ArrayLiteral:
-		strs := make([]string, 0, len(lit.Elems))
-		for _, el := range lit.Elems {
-			if s, ok := el.(*LitString); ok {
-				strs = append(strs, s.Value)
-			}
+		strs, ok := stringLiteralElems(lit)
+		if !ok {
+			return WireOptValue{}
 		}
 
 		return WireOptValue{Kind: WireOptStringArray, Strs: strs}
+
+	case *MapLiteral:
+		if len(lit.Entries) != 1 {
+			return WireOptValue{}
+		}
+
+		mode := wireOptionMapKey(lit.Entries[0].Key)
+		if mode != "all" && mode != "any" {
+			return WireOptValue{}
+		}
+
+		arr, ok := lit.Entries[0].Value.(*ArrayLiteral)
+		if !ok {
+			return WireOptValue{}
+		}
+
+		strs, ok := stringLiteralElems(arr)
+		if !ok {
+			return WireOptValue{}
+		}
+
+		return WireOptValue{Kind: WireOptRoleSet, Strs: strs, AllOf: mode == "all"}
 	}
 
 	return WireOptValue{}
+}
+
+func stringLiteralElems(arr *ArrayLiteral) ([]string, bool) {
+	strs := make([]string, 0, len(arr.Elems))
+	for _, el := range arr.Elems {
+		s, ok := el.(*LitString)
+		if !ok {
+			return nil, false
+		}
+
+		strs = append(strs, s.Value)
+	}
+
+	return strs, true
+}
+
+func wireOptionMapKey(key Expr) string {
+	switch k := key.(type) {
+	case *VarRef:
+		return k.Ref.Name
+	case *LitString:
+		return k.Value
+	}
+
+	return ""
 }
 
 func (v *HirVisitor) VisitFuncDeclStmt(ctx *parser.FuncDeclStmtContext) any {
@@ -1842,10 +1949,8 @@ func (v *HirVisitor) VisitPostfixUnaryExprStmt(ctx *parser.PostfixUnaryExprStmtC
 }
 
 func (v *HirVisitor) VisitFieldAssignmentExprStmt(ctx *parser.FieldAssignmentExprStmtContext) any {
-	opStr := ctx.AssignmentOp().GetText()
-	op, ok := v.parseOp(opStr)
+	op, ok := v.compoundOp(ctx.AssignmentOp())
 	if !ok {
-		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx.AssignmentOp()), opStr)
 		return nil
 	}
 
@@ -1872,10 +1977,8 @@ func (v *HirVisitor) VisitFieldAssignmentExprStmt(ctx *parser.FieldAssignmentExp
 }
 
 func (v *HirVisitor) VisitAssignmentExprStmt(ctx *parser.AssignmentExprStmtContext) any {
-	opStr := ctx.AssignmentOp().GetText()
-	op, ok := v.parseOp(opStr)
+	op, ok := v.compoundOp(ctx.AssignmentOp())
 	if !ok {
-		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx.AssignmentOp()), opStr)
 		return nil
 	}
 
@@ -1895,10 +1998,8 @@ func (v *HirVisitor) VisitAssignmentExprStmt(ctx *parser.AssignmentExprStmtConte
 }
 
 func (v *HirVisitor) VisitIndexAssignmentExprStmt(ctx *parser.IndexAssignmentExprStmtContext) any {
-	opStr := ctx.AssignmentOp().GetText()
-	op, ok := v.parseOp(opStr)
+	op, ok := v.compoundOp(ctx.AssignmentOp())
 	if !ok {
-		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx.AssignmentOp()), opStr)
 		return nil
 	}
 
@@ -1952,7 +2053,12 @@ func (v *HirVisitor) VisitAssignmentTarget(ctx *parser.AssignmentTargetContext) 
 }
 
 func (v *HirVisitor) VisitCallExprStmt(ctx *parser.CallExprStmtContext) any {
-	call, ok := v.Visit(ctx.Expr()).(*FuncCallExpr)
+	expr := v.Visit(ctx.Expr())
+	if child, ok := expr.(Expr); ok && v.composableFlowDepth > 0 {
+		return &ExprStmt{node: v.mkNode(ctx), Expr: child}
+	}
+
+	call, ok := expr.(*FuncCallExpr)
 	if !ok {
 		v.diag.Report(diag.ErrNotAStatement, v.spanFromCtx(ctx))
 		call = &FuncCallExpr{node: v.mkNode(ctx)}
@@ -2086,7 +2192,34 @@ func (v *HirVisitor) VisitAddBinaryExpr(ctx *parser.AddBinaryExprContext) any {
 }
 
 func (v *HirVisitor) VisitShiftBinaryExpr(ctx *parser.ShiftBinaryExprContext) any {
-	return v.buildBinaryExpr(ctx, ctx.Expr(0), ctx.Expr(1))
+	if ctx.ShiftRightOp() == nil {
+		return v.buildBinaryExpr(ctx, ctx.Expr(0), ctx.Expr(1))
+	}
+
+	v.compoundOp(ctx.ShiftRightOp())
+	return &BinaryExpr{
+		node:     v.mkNode(ctx),
+		exprBase: exprBase{},
+		Left:     v.Visit(ctx.Expr(0)).(Expr),
+		Op:       OpShr,
+		Right:    v.Visit(ctx.Expr(1)).(Expr),
+	}
+}
+
+func (v *HirVisitor) compoundOp(ctx antlr.ParserRuleContext) (Op, bool) {
+	start, stop := ctx.GetStart(), ctx.GetStop()
+	text := ctx.GetText()
+	if stop.GetStop()-start.GetStart()+1 != len(text) {
+		source := start.GetInputStream().GetTextFromInterval(antlr.NewInterval(start.GetStart(), stop.GetStop()))
+		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx), source)
+	}
+
+	op, ok := v.parseOp(text)
+	if !ok {
+		v.diag.Report(diag.ErrInvalidOperator, v.spanFromCtx(ctx), text)
+	}
+
+	return op, ok
 }
 
 func (v *HirVisitor) VisitCmpBinaryExpr(ctx *parser.CmpBinaryExprContext) any {
@@ -2507,37 +2640,61 @@ func (v *HirVisitor) buildGenericParamDecl(ctx parser.IGenericParamContext) Type
 	return decl
 }
 
+func (v *HirVisitor) VisitComposableChildStmt(ctx *parser.ComposableChildStmtContext) any {
+	cc := v.buildBareComposableCall(ctx, ctx.AllSoftId(), ctx.AllComposableChild())
+	if cc == nil || v.composableFlowDepth == 0 {
+		v.diag.Report(diag.ErrNotAStatement, v.spanFromCtx(ctx))
+		return &ExprStmt{node: v.mkNode(ctx), Expr: &FuncCallExpr{node: v.mkNode(ctx)}}
+	}
+
+	return &ExprStmt{node: v.mkNode(ctx), Expr: cc}
+}
+
+func (v *HirVisitor) buildBareComposableCall(ctx antlr.ParserRuleContext, ids []parser.ISoftIdContext, children []parser.IComposableChildContext) *ComposableCallExpr {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	var qualifier, calleeName string
+	var calleeSpan diag.TextSpan
+	if len(ids) >= 2 {
+		qualifier = ids[0].GetText()
+		calleeName, calleeSpan = v.softIdNameAndSpan(ids[1])
+	} else {
+		calleeName, calleeSpan = v.softIdNameAndSpan(ids[0])
+	}
+
+	cc := &ComposableCallExpr{
+		node:     v.mkNode(ctx),
+		exprBase: exprBase{},
+		Callee:   buildBareComposableCallee(v, ctx, qualifier, calleeName, calleeSpan),
+	}
+
+	for _, childCtx := range children {
+		child, ok := v.buildComposableChild(childCtx)
+		if !ok {
+			continue
+		}
+
+		cc.Children = append(cc.Children, child)
+	}
+
+	return cc
+}
+
+func (v *HirVisitor) visitComposableFlowStmt(ctx antlr.ParseTree) (Stmt, bool) {
+	v.composableFlowDepth++
+	defer func() { v.composableFlowDepth-- }()
+	st, ok := v.Visit(ctx).(Stmt)
+	return st, ok
+}
+
 func (v *HirVisitor) buildComposableChild(ctx parser.IComposableChildContext) (ComposableChild, bool) {
 	switch c := ctx.(type) {
 	case *parser.ComposableBareChildContext:
-		ids := c.AllSoftId()
-		if len(ids) == 0 {
+		cc := v.buildBareComposableCall(c, c.AllSoftId(), c.AllComposableChild())
+		if cc == nil {
 			return ComposableChild{}, false
-		}
-
-		var qualifier, calleeName string
-		var calleeSpan diag.TextSpan
-		if len(ids) >= 2 {
-			qualifier = ids[0].GetText()
-			calleeName, calleeSpan = v.softIdNameAndSpan(ids[1])
-		} else {
-			calleeName, calleeSpan = v.softIdNameAndSpan(ids[0])
-		}
-
-		callee := buildBareComposableCallee(v, c, qualifier, calleeName, calleeSpan)
-		cc := &ComposableCallExpr{
-			node:     v.mkNode(c),
-			exprBase: exprBase{},
-			Callee:   callee,
-		}
-
-		for _, childCtx := range c.AllComposableChild() {
-			child, ok := v.buildComposableChild(childCtx)
-			if !ok {
-				continue
-			}
-
-			cc.Children = append(cc.Children, child)
 		}
 
 		return ComposableChild{Kind: ComposableChildExpr, Expr: cc}, true
@@ -2551,28 +2708,28 @@ func (v *HirVisitor) buildComposableChild(ctx parser.IComposableChildContext) (C
 		return ComposableChild{}, false
 	case *parser.ComposableIfChildContext:
 		if s := c.IfStmt(); s != nil {
-			if st, ok := v.Visit(s).(Stmt); ok {
+			if st, ok := v.visitComposableFlowStmt(s); ok {
 				return ComposableChild{Kind: ComposableChildIf, Stmt: st}, true
 			}
 		}
 
 	case *parser.ComposableForChildContext:
 		if s := c.ForStmt(); s != nil {
-			if st, ok := v.Visit(s).(Stmt); ok {
+			if st, ok := v.visitComposableFlowStmt(s); ok {
 				return ComposableChild{Kind: ComposableChildFor, Stmt: st}, true
 			}
 		}
 
 	case *parser.ComposableWhileChildContext:
 		if s := c.WhileStmt(); s != nil {
-			if st, ok := v.Visit(s).(Stmt); ok {
+			if st, ok := v.visitComposableFlowStmt(s); ok {
 				return ComposableChild{Kind: ComposableChildWhile, Stmt: st}, true
 			}
 		}
 
 	case *parser.ComposableSwitchChildContext:
 		if s := c.SwitchStmt(); s != nil {
-			if st, ok := v.Visit(s).(Stmt); ok {
+			if st, ok := v.visitComposableFlowStmt(s); ok {
 				return ComposableChild{Kind: ComposableChildSwitch, Stmt: st}, true
 			}
 		}
@@ -2639,6 +2796,10 @@ func (v *HirVisitor) VisitNewInstanceExpr(ctx *parser.NewInstanceExprContext) an
 }
 
 func (v *HirVisitor) VisitFuncLiteralExpr(ctx *parser.FuncLiteralExprContext) any {
+	outerFlowDepth := v.composableFlowDepth
+	v.composableFlowDepth = 0
+	defer func() { v.composableFlowDepth = outerFlowDepth }()
+
 	fl := &FuncLitExpr{
 		node:     v.mkNode(ctx),
 		exprBase: exprBase{},
@@ -2789,6 +2950,10 @@ func (v *HirVisitor) VisitType(ctx *parser.TypeContext) any {
 		return v.Visit(ctx.FuncType()).(*TypeRef)
 	case ctx.CustomType() != nil:
 		return v.Visit(ctx.CustomType()).(*TypeRef)
+	case ctx.ChanType() != nil:
+		return v.Visit(ctx.ChanType()).(*TypeRef)
+	case ctx.WildcardType() != nil:
+		return v.Visit(ctx.WildcardType()).(*TypeRef)
 	default:
 		return &TypeRef{node: v.mkNode(ctx), Kind: TK_Tuple}
 	}
@@ -3356,6 +3521,7 @@ func (v *HirVisitor) collectAnnotations(ctxs []parser.IAnnotationContext) []Anno
 		if id := ac.ID(); id != nil {
 			tok := id.GetSymbol()
 			anno.Name = NameRef{Name: tok.GetText(), Span: v.spanFromTok(tok)}
+			v.annotationUses = append(v.annotationUses, anno.Name)
 		}
 
 		for _, argCtx := range ac.AllAnnotationArg() {

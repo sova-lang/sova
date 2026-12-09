@@ -5,7 +5,7 @@ extern {
         frontend: "() => { let queue = []; let held = false; return { lock: async () => { if (!held) { held = true; return; } return new Promise(r => queue.push(r)); }, unlock: () => { if (queue.length > 0) { const r = queue.shift(); r(); } else { held = false; } }, tryLock: () => { if (held) return false; held = true; return true; } }; }",
         backend("sync"): "func() any { return &sync.Mutex{} }"
     }
-    func _lockMutex(h: any) = {
+    async func _lockMutex(h: any) = {
         frontend: "async (h) => h.lock()",
         backend("sync"): "func(h any) { h.(*sync.Mutex).Lock() }"
     }
@@ -22,7 +22,7 @@ extern {
         frontend: "() => { let readers = 0; let writer = false; const writeQ = []; const readQ = []; const drainReaders = () => { while (readQ.length > 0 && !writer) { const r = readQ.shift(); readers++; r(); } }; return { rlock: async () => { if (!writer && writeQ.length === 0) { readers++; return; } return new Promise(r => readQ.push(r)); }, runlock: () => { readers--; if (readers === 0 && writeQ.length > 0) { writer = true; const w = writeQ.shift(); w(); } }, lock: async () => { if (!writer && readers === 0) { writer = true; return; } return new Promise(r => writeQ.push(r)); }, unlock: () => { writer = false; if (writeQ.length > 0) { writer = true; const w = writeQ.shift(); w(); } else { drainReaders(); } } }; }",
         backend("sync"): "func() any { return &sync.RWMutex{} }"
     }
-    func _rlockRW(h: any) = {
+    async func _rlockRW(h: any) = {
         frontend: "async (h) => h.rlock()",
         backend("sync"): "func(h any) { h.(*sync.RWMutex).RLock() }"
     }
@@ -30,7 +30,7 @@ extern {
         frontend: "(h) => h.runlock()",
         backend("sync"): "func(h any) { h.(*sync.RWMutex).RUnlock() }"
     }
-    func _wlockRW(h: any) = {
+    async func _wlockRW(h: any) = {
         frontend: "async (h) => h.lock()",
         backend("sync"): "func(h any) { h.(*sync.RWMutex).Lock() }"
     }
@@ -51,7 +51,7 @@ extern {
         frontend: "(h) => h.done()",
         backend("sync"): "func(h any) { h.(*sync.WaitGroup).Done() }"
     }
-    func _wgWait(h: any) = {
+    async func _wgWait(h: any) = {
         frontend: "async (h) => h.wait()",
         backend("sync"): "func(h any) { h.(*sync.WaitGroup).Wait() }"
     }

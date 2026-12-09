@@ -1,0 +1,35 @@
+package langsuite/control on test
+
+func rangeLimit(): int {
+    return 6
+}
+
+test "range with literal step" {
+    let xs = 0..10(3)
+    assert len(xs) == 4
+    assert xs[3] == 9
+}
+
+test "range with variable end and step" {
+    let n = 10
+    let sum = 0
+    for i in 0..n(4) {
+        sum = sum + i
+    }
+    assert sum == 12
+}
+
+test "range end call stays a call" {
+    let xs = 0..rangeLimit()
+    assert len(xs) == 6
+}
+
+test "range end call with step" {
+    let xs = 0..rangeLimit()(2)
+    assert len(xs) == 3
+}
+
+test "float range with step" {
+    let xs = 1.0..2.0(0.5)
+    assert len(xs) == 2
+}

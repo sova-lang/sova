@@ -1,0 +1,216 @@
+package langsuite/generics on test
+
+import "std/list"
+import "std/streams"
+
+type GBox<T> {
+    value: T
+    items: []T
+    opt: option<T>
+
+    func get(): T { return this.value }
+    func set(v: T) { this.value = v }
+    func all(): []T { return this.items }
+    func mapTo<U>(f: func(x: T): U): GBox<U> {
+        return new GBox<U>(value: f(this.value), items: [], opt: none)
+    }
+}
+
+type GPair<A, B> {
+    first: A
+    second: B
+
+    func swap(): GPair<B, A> { return new GPair<B, A>(first: this.second, second: this.first) }
+}
+
+type GCounter<T> {
+    items: []T
+    idx: int = 0
+
+    func next(): option<T> {
+        if this.idx >= len(this.items) { return none }
+        let v = this.items[this.idx]
+        this.idx = this.idx + 1
+        return v
+    }
+}
+
+func gTimesTen(n: int): int { return n * 10 }
+
+func gShout(b: GBox<string>): string { return b.get() + "!" }
+
+func gMakeBox(n: int): GBox<int> { return new GBox<int>(value: n, items: [n, n + 1], opt: n) }
+
+func gUnwrap<U>(b: GBox<U>): U { return b.get() }
+
+func gWrap<U>(x: U): GBox<U> { return new GBox<U>(value: x, items: [x], opt: x) }
+
+test "generic type method result supports arithmetic" {
+    let b = new GBox<int>(value: 3, items: [1, 2, 3], opt: 7)
+    assert b.get() + 1 == 4
+    assert b.value * 2 == 6
+}
+
+test "generic type method result passes to concrete param" {
+    let b = new GBox<int>(value: 3, items: [], opt: none)
+    assert gTimesTen(b.get()) == 30
+}
+
+test "generic type slice field iterates with element type" {
+    let b = new GBox<int>(value: 0, items: [1, 2, 3], opt: none)
+    let total = 0
+    for x in b.items {
+        total = total + x
+    }
+    assert total == 6
+    let sum = 0
+    for y in b.all() {
+        sum = sum + y
+    }
+    assert sum == 6
+}
+
+test "generic type option field unwraps to element type" {
+    let b = new GBox<int>(value: 0, items: [], opt: 7)
+    assert (b.opt ?? 0) + 1 == 8
+    let e = new GBox<int>(value: 0, items: [], opt: none)
+    assert (e.opt ?? 5) + 1 == 6
+}
+
+test "generic type field and method writes keep element type" {
+    let b = new GBox<int>(value: 1, items: [1, 2], opt: none)
+    b.set(5)
+    assert b.value + 1 == 6
+    b.value = 10
+    assert b.get() + 1 == 11
+    b.value += 5
+    assert b.value == 15
+    b.items[0] = 7
+    assert b.items[0] + 1 == 8
+}
+
+test "generic type as parameter and return type" {
+    let s = new GBox<string>(value: "hi", items: [], opt: none)
+    assert gShout(s) == "hi!"
+    let m = gMakeBox(9)
+    assert m.get() - 1 == 8
+}
+
+test "nested generic type instances" {
+    let inner = gMakeBox(9)
+    let nested = new GBox<GBox<int> >(value: inner, items: [], opt: none)
+    assert nested.value.value + 100 == 109
+    assert nested.get().get() + 200 == 209
+}
+
+test "generic method on generic type infers its own parameter" {
+    let b = new GBox<int>(value: 5, items: [], opt: none)
+    let mapped = b.mapTo(func(x: int): string { return "n" + (x as string) })
+    assert mapped.get() + "?" == "n5?"
+}
+
+test "generic function over generic type instance" {
+    let b = new GBox<int>(value: 5, items: [], opt: none)
+    assert gUnwrap(b) + 1000 == 1005
+    let w = gWrap("s")
+    assert w.get() + "!" == "s!"
+}
+
+test "generic type arguments inferred from constructor" {
+    let b = new GBox(value: 3, items: [1, 2], opt: 4)
+    assert b.get() + 1 == 4
+    let same: GBox<int> = b
+    assert same.value == 3
+}
+
+test "generic type with two parameters swaps argument order" {
+    let p = new GPair<int, string>(first: 1, second: "x")
+    let q = p.swap()
+    assert q.first + "y" == "xy"
+    assert q.second + 1 == 2
+}
+
+test "generic iterable type yields element type" {
+    let c = new GCounter<int>(items: [4, 5, 6])
+    let sum = 0
+    for v in c {
+        sum = sum + v
+    }
+    assert sum == 15
+}
+
+test "std list instance members are typed" {
+    let l = new list.List<int>()
+    l.add(4)
+    l.add(6)
+    assert (l.first() ?? 0) + 1 == 5
+    let total = 0
+    for x in l.toSlice() {
+        total = total + x
+    }
+    assert total == 10
+}
+
+test "std stream instance members are typed" {
+    let s = streams.of([1, 2, 3, 4])
+    let doubled = s.mapTo(func(v: int): int { return v * 2 }).toSlice()
+    assert doubled[3] + 1 == 9
+    assert s.firstOrElse(0) + 10 == 11
+}
+
+type GHolder {
+    box: GBox<int>
+    maybe: option<GBox<string> >
+}
+
+type GCell<T> {
+    v: T
+
+    new(v: T) {
+        this.v = v
+    }
+}
+
+test "generic instances inside fields, slices and options" {
+    let h = new GHolder(box: gMakeBox(4), maybe: gWrap("m"))
+    assert h.box.get() + 1 == 5
+    assert h.box.value + 2 == 6
+    let m = h.maybe!
+    assert m.get() + "?" == "m?"
+    let xs: []GBox<int> = [gMakeBox(7), gMakeBox(8)]
+    assert xs[1].get() + xs[0].value == 15
+    let ob: option<GBox<int> > = gMakeBox(9)
+    assert ob!.get() + 1 == 10
+}
+
+test "generic type arguments inferred from positional constructor" {
+    let c = new GCell(41)
+    assert c.v + 1 == 42
+}
+
+test "std list iteration yields element type" {
+    let l = new list.List<int>([1, 2, 3])
+    let total = 0
+    for x in l {
+        total = total + x * 3
+    }
+    assert total == 18
+    assert (l.get(1) ?? 0) + 100 == 102
+}
+
+interface GSource<T> {
+    func fetch(): T
+}
+
+type GSourceCell<T> implements GSource {
+    v: T
+
+    func fetch(): T { return this.v }
+}
+
+test "generic interface instance members are substituted" {
+    let s: GSource<int> = new GSourceCell<int>(v: 1)
+    assert s.fetch() + 1 == 2
+    let t: GSource<string> = new GSourceCell<string>(v: "x")
+    assert t.fetch() + "y" == "xy"
+}

@@ -89,6 +89,10 @@ func (p *PassComputeReachability) traceIfReachable(pc *PassContext, st ir.Stmt) 
 					changed = true
 				}
 			}
+
+			if fld.Default != nil && p.markExpr(pc, fld.Default) {
+				changed = true
+			}
 		}
 
 		for _, m := range x.Methods {
@@ -220,6 +224,20 @@ func (p *PassComputeReachability) markTypeID(pc *PassContext, typID ir.TypID) bo
 	}
 
 	changed := false
+	if ty.GenericBase != 0 {
+		if p.markTypeID(pc, ty.GenericBase) {
+			changed = true
+		}
+
+		for _, arg := range ty.TypeArgs {
+			if p.markTypeID(pc, arg) {
+				changed = true
+			}
+		}
+
+		return changed
+	}
+
 	switch ty.Kind {
 	case ir.TK_Struct, ir.TK_Enum:
 		for _, pkg := range pc.Pkgs {
@@ -733,6 +751,13 @@ func (p *PassComputeReachability) markExpr(pc *PassContext, e ir.Expr) bool {
 
 		if p.markExpr(pc, x.Default) {
 			changed = true
+		}
+
+	case *ir.StringTemplateExpr:
+		for _, part := range x.Parts {
+			if part.Expr != nil && p.markExpr(pc, part.Expr) {
+				changed = true
+			}
 		}
 	}
 

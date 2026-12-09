@@ -78,6 +78,7 @@ stmt : block
      | deferStmt
      | selectStmt
      | synthDeclStmt
+     | composableChildStmt
      | exprStmt
      ;
 
@@ -123,7 +124,8 @@ genericParams : LT genericParam (',' genericParam)* GT;
 genericParam : ID (':' qualifiedRef ('+' qualifiedRef)*)? ('with' qualifiedRef ('+' qualifiedRef)*)?;
 wireSpec : 'wire' (':' ID)? wireOptions?;
 wireOptions : '(' wireOption (',' wireOption)* ')';
-wireOption : ID ':' expr;
+wireOption : ID ':' (wireRoleSet | expr);
+wireRoleSet : '{' (ID | ANY) ':' expr '}';
 funcParamList : funcParam (',' funcParam)*;
 funcParam : annotation* VARARG? softId typeAnnot ('=' expr)?;
 
@@ -179,6 +181,7 @@ composableChild : softId ('.' softId)? LBRACE composableChild* RBRACE   #Composa
                 | whileStmt                                     #ComposableWhileChild
                 | switchStmt                                    #ComposableSwitchChild
                 ;
+composableChildStmt : softId ('.' softId)? LBRACE composableChild* RBRACE;
 methodName : softId
            | 'op' opSymbol
            ;
@@ -279,7 +282,7 @@ expr : softId genericArgs '(' funcArgList? ')'                          #Generic
      | expr '..' expr (LPAREN expr RPAREN)?                             #RangeExpr
      | expr (MULT | DIV | MOD) expr                                     #MulBinaryExpr
      | expr (PLUS | MINUS) expr                                         #AddBinaryExpr
-     | expr (BIT_SHIFT_LEFT | BIT_SHIFT_RIGHT) expr                     #ShiftBinaryExpr
+     | expr (BIT_SHIFT_LEFT | shiftRightOp) expr                        #ShiftBinaryExpr
      | expr (LT | LE | GT | GE) expr                                    #CmpBinaryExpr
      | expr (EQUAL | NOT_EQUAL) expr                                    #EqBinaryExpr
      | expr BIT_AND expr                                                #BitAndBinaryExpr
@@ -321,8 +324,10 @@ assignmentOp : ASSIGN
              | BIT_OR_ASSIGN
              | BIT_XOR_ASSIGN
              | BIT_SHIFT_LEFT_ASSIGN
-             | BIT_SHIFT_RIGHT_ASSIGN
+             | shiftRightAssignOp
              ;
+shiftRightOp : GT GT;
+shiftRightAssignOp : GT GE;
 
 literal : INT_LITERAL
         | FLOAT_LITERAL
@@ -419,7 +424,6 @@ BIT_OR : '|';
 BIT_XOR : '^';
 BIT_NOT : '~';
 BIT_SHIFT_LEFT : '<<';
-BIT_SHIFT_RIGHT : '>>';
 
 // Comparison Operators
 EQUAL : '==';
@@ -456,7 +460,6 @@ BIT_AND_ASSIGN : '&=';
 BIT_OR_ASSIGN : '|=';
 BIT_XOR_ASSIGN : '^=';
 BIT_SHIFT_LEFT_ASSIGN : '<<=';
-BIT_SHIFT_RIGHT_ASSIGN : '>>=';
 
 // Literals
 INT_LITERAL : [0-9]+ | '0x' [0-9a-fA-F]+ | '0b' [01]+;
@@ -473,4 +476,4 @@ SEMI : ';' -> skip;
 DOC_BLOCK_COMMENT : '/**' .*? '*/' -> channel(HIDDEN);
 MULTI_COMMENT : '/*' .*? '*/' -> skip;
 DOC_COMMENT : '///' ~[\r\n]* -> channel(HIDDEN);
-COMMENT : '//' ~[\r\n]* -> skip;
+COMMENT : '//' ~[\r\n]* -> skip;

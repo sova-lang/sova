@@ -119,6 +119,9 @@ type SovaListener interface {
 	// EnterWireOption is called when entering the wireOption production.
 	EnterWireOption(c *WireOptionContext)
 
+	// EnterWireRoleSet is called when entering the wireRoleSet production.
+	EnterWireRoleSet(c *WireRoleSetContext)
+
 	// EnterFuncParamList is called when entering the funcParamList production.
 	EnterFuncParamList(c *FuncParamListContext)
 
@@ -226,6 +229,9 @@ type SovaListener interface {
 
 	// EnterComposableSwitchChild is called when entering the ComposableSwitchChild production.
 	EnterComposableSwitchChild(c *ComposableSwitchChildContext)
+
+	// EnterComposableChildStmt is called when entering the composableChildStmt production.
+	EnterComposableChildStmt(c *ComposableChildStmtContext)
 
 	// EnterMethodName is called when entering the methodName production.
 	EnterMethodName(c *MethodNameContext)
@@ -497,6 +503,12 @@ type SovaListener interface {
 	// EnterAssignmentOp is called when entering the assignmentOp production.
 	EnterAssignmentOp(c *AssignmentOpContext)
 
+	// EnterShiftRightOp is called when entering the shiftRightOp production.
+	EnterShiftRightOp(c *ShiftRightOpContext)
+
+	// EnterShiftRightAssignOp is called when entering the shiftRightAssignOp production.
+	EnterShiftRightAssignOp(c *ShiftRightAssignOpContext)
+
 	// EnterLiteral is called when entering the literal production.
 	EnterLiteral(c *LiteralContext)
 
@@ -668,6 +680,9 @@ type SovaListener interface {
 	// ExitWireOption is called when exiting the wireOption production.
 	ExitWireOption(c *WireOptionContext)
 
+	// ExitWireRoleSet is called when exiting the wireRoleSet production.
+	ExitWireRoleSet(c *WireRoleSetContext)
+
 	// ExitFuncParamList is called when exiting the funcParamList production.
 	ExitFuncParamList(c *FuncParamListContext)
 
@@ -775,6 +790,9 @@ type SovaListener interface {
 
 	// ExitComposableSwitchChild is called when exiting the ComposableSwitchChild production.
 	ExitComposableSwitchChild(c *ComposableSwitchChildContext)
+
+	// ExitComposableChildStmt is called when exiting the composableChildStmt production.
+	ExitComposableChildStmt(c *ComposableChildStmtContext)
 
 	// ExitMethodName is called when exiting the methodName production.
 	ExitMethodName(c *MethodNameContext)
@@ -1045,6 +1063,12 @@ type SovaListener interface {
 
 	// ExitAssignmentOp is called when exiting the assignmentOp production.
 	ExitAssignmentOp(c *AssignmentOpContext)
+
+	// ExitShiftRightOp is called when exiting the shiftRightOp production.
+	ExitShiftRightOp(c *ShiftRightOpContext)
+
+	// ExitShiftRightAssignOp is called when exiting the shiftRightAssignOp production.
+	ExitShiftRightAssignOp(c *ShiftRightAssignOpContext)
 
 	// ExitLiteral is called when exiting the literal production.
 	ExitLiteral(c *LiteralContext)

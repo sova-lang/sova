@@ -1,6 +1,7 @@
 package javascript
 
 const sovaWireClientRuntime = `
+const WireState = Object.freeze({ Ok: 0, Unauthorized: 1, Forbidden: 2, NotFound: 3, Error: 4 });
 const __sovaWireHooks = { beforeCall: [], onUnauthorized: [] };
 
 function __sovaAddBeforeCall(fn) {

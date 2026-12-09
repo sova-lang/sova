@@ -64,7 +64,7 @@ func (p *PassResolveNames) resolveViaUsing(pc *PassContext, name string) (*ir.Pa
 			continue
 		}
 
-		if sym, ok := target.Scopes.LookupOnlyCurrent(target.Root, name); ok {
+		if sym, ok := lookupPackageMember(pc, target, name); ok {
 			matches = append(matches, struct {
 				Pkg   *ir.PackageContext
 				Sym   ir.SymID
@@ -129,6 +129,12 @@ func (p *PassResolveNames) resolveStmtNames(pc *PassContext, s ir.Stmt, pkg *ir.
 	case *ir.FuncDeclStmt:
 		p.resolveAnnotations(pc, v.Annotations, pkg)
 		for _, param := range v.Params {
+			for i := range param.Annotations {
+				if isWireBindingAnnotation(param.Annotations[i].Name.Name) {
+					p.resolveAnnotations(pc, param.Annotations[i:i+1], pkg)
+				}
+			}
+
 			if param.Default != nil {
 				p.resolveExprNames(pc, param.Default, pkg)
 			}
@@ -524,7 +530,15 @@ func (p *PassResolveNames) resolveExprNames(pc *PassContext, expr ir.Expr, pkg *
 	case *ir.FieldAccessExpr:
 		p.resolveExprNames(pc, x.Expr, pkg)
 	case *ir.VarRef:
-		if id, ok := pkg.Scopes.Lookup(start, x.Ref.Name); ok {
+		if x.Ref.Qualifier != "" {
+			if sym, ok := resolveQualifiedMember(pc, pkg, start, x.Ref.Qualifier, x.Ref.Name); ok {
+				x.Ref.Sym = sym
+			} else if _, sym, alias, ok := p.resolveViaUsing(pc, x.Ref.Name); ok && alias == x.Ref.Qualifier {
+				x.Ref.Sym = sym
+			} else {
+				pc.Diag.Report(diag.ErrUndeclaredSymbol, x.Ref.Span, x.Ref.Qualifier+"."+x.Ref.Name)
+			}
+		} else if id, ok := pkg.Scopes.Lookup(start, x.Ref.Name); ok {
 			x.Ref.Sym = id
 		} else if _, sym, alias, ok := p.resolveViaUsing(pc, x.Ref.Name); ok {
 			x.Ref.Sym = sym
@@ -630,6 +644,25 @@ func (p *PassResolveNames) resolveExprNames(pc *PassContext, expr ir.Expr, pkg *
 	default:
 
 	}
+}
+
+func resolveQualifiedMember(pc *PassContext, pkg *ir.PackageContext, scope ir.ScopeID, qualifier, name string) (ir.SymID, bool) {
+	qualifierSym, ok := pkg.Scopes.Lookup(scope, qualifier)
+	if !ok {
+		return 0, false
+	}
+
+	pkgSym, ok := pkg.Syms.GetByID(qualifierSym)
+	if !ok || pkgSym.Kind != ir.SK_Package {
+		return 0, false
+	}
+
+	target := findPackageByPath(pc, pkgSym.PackagePath)
+	if target == nil {
+		return 0, false
+	}
+
+	return lookupPackageMember(pc, target, name)
 }
 
 func (p *PassResolveNames) resolveNameRef(pc *PassContext, nameRef *ir.NameRef, start ir.ScopeID, pkg *ir.PackageContext) {

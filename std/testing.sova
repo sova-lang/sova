@@ -145,7 +145,7 @@ extern {
     /// that error paths fire.
     func expectThrows(fn: func()): bool = {
         frontend: "(fn) => { try { fn(); return false; } catch (e) { return true; } }",
-        backend: "func(fn func() any) bool { return __sovaTestExpectThrows(func() { fn() }) }"
+        backend: "func(fn func()) bool { return __sovaTestExpectThrows(fn) }"
     }
 
     /// Compares `value` against a stored snapshot named `name`. Creates

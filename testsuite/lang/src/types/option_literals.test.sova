@@ -1,0 +1,71 @@
+package langsuite/types on test
+
+type Member {
+    name: string = ""
+
+    func toString(): string {
+        return "M(" + this.name + ")"
+    }
+}
+
+type Shelf {
+    items: []option<int> = [1, none]
+}
+
+func countPresent(xs: []option<int>): int {
+    let n = 0
+    for x in xs {
+        if x != none {
+            n++
+        }
+    }
+
+    return n
+}
+
+func makeOptions(): []option<int> {
+    return [7, none]
+}
+
+func makePair(): ([]option<int>, int) {
+    return [8, none], 2
+}
+
+test "slice literal wraps plain values for option elements" {
+    let s: []option<int> = [1, none, 3]
+    assert `${s}` == "[1 <nil> 3]"
+    let f: []option<float> = [1, none, 2.5]
+    assert `${f}` == "[1 <nil> 2.5]"
+}
+
+test "map literal wraps plain values for option values" {
+    let m: map<string, option<int> > = {"a": 1, "b": none}
+    assert `${m}` == "map[a:1 b:<nil>]"
+}
+
+test "nested literals wrap option elements" {
+    let n: [][]option<int> = [[1, none], [none, 2]]
+    assert `${n}` == "[[1 <nil>] [<nil> 2]]"
+    let ms: map<string, []option<int> > = {"k": [1, none]}
+    ms["j"] = [none, 3]
+    assert `${ms}` == "map[j:[<nil> 3] k:[1 <nil>]]"
+}
+
+test "class instances wrap into option elements" {
+    let us: []option<Member> = [new Member(name: "x"), none]
+    assert `${us}` == "[M(x) <nil>]"
+}
+
+test "option element literals as arguments returns fields and tuples" {
+    assert countPresent([1, none, 2]) == 2
+    assert `${makeOptions()}` == "[7 <nil>]"
+    let shelf = new Shelf()
+    assert `${shelf.items}` == "[1 <nil>]"
+    shelf.items = [4, none, 5]
+    assert countPresent(shelf.items) == 2
+    let a, b = makePair()
+    assert `${a}` == "[8 <nil>]"
+    assert b == 2
+    let t: ([]option<int>, int) = ([5, none], 1)
+    assert `${t}` == "[[5 <nil>] 1]"
+}

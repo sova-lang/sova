@@ -1,0 +1,25 @@
+package langbackend/codegen on test
+
+type DefaultedBox {
+    items: []string = []
+    counts: map<string, int> = {}
+}
+
+test "empty literal field defaults take the declared field type" {
+    let b = new DefaultedBox()
+    assert len(b.items) == 0
+    assert len(b.counts) == 0
+    b.items = b.items + ["a"]
+    b.counts["a"] = 1
+    assert len(b.items) == 1
+    assert b.counts["a"] == 1
+}
+
+func joinedCount(items: []string = []): int {
+    return len(items)
+}
+
+test "empty literal parameter defaults take the declared parameter type" {
+    assert joinedCount() == 0
+    assert joinedCount(["x", "y"]) == 2
+}

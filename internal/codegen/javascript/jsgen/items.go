@@ -119,7 +119,12 @@ func (o object) render(indent int, rec Recorder) string {
 			value = kv.Value.render(indent+1, rec)
 		}
 
-		pairs = append(pairs, fmt.Sprintf("%s: %s", kv.Key, value))
+		key := kv.Key
+		if kv.ComputedKey != nil {
+			key = "[" + kv.ComputedKey.render(indent+1, rec) + "]"
+		}
+
+		pairs = append(pairs, fmt.Sprintf("%s: %s", key, value))
 	}
 
 	if len(pairs) <= 3 {
@@ -245,6 +250,28 @@ func (f forStmt) render(indent int, rec Recorder) string {
 	}
 
 	for _, stmt := range f.body {
+		if stmt != nil {
+			sb.WriteString(indentStr(indent + 1))
+			recordCodePos(rec, sb.Len(), stmt)
+			sb.WriteString(stmt.render(indent+1, rec))
+			sb.WriteString(";\n")
+		}
+	}
+
+	sb.WriteString(indentStr(indent) + "}")
+
+	return sb.String()
+}
+
+type blockStmt struct {
+	body []Code
+}
+
+func (b blockStmt) render(indent int, rec Recorder) string {
+	var sb strings.Builder
+
+	sb.WriteString("{\n")
+	for _, stmt := range b.body {
 		if stmt != nil {
 			sb.WriteString(indentStr(indent + 1))
 			recordCodePos(rec, sb.Len(), stmt)

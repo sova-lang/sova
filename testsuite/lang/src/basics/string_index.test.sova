@@ -1,0 +1,8 @@
+package langsuite/basics on test
+
+test "string index yields a byte" {
+    let s = "AB"
+    let first = s[0]
+    assert first == 65
+    assert s[1] == 66
+}

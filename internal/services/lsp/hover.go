@@ -82,6 +82,12 @@ func renderHover(c *compiler.CompilerContext, target *cursorTarget, consumerSide
 
 	if target.kind == cursorKindMember && target.sym == 0 {
 		if memberSym := findMemberSym(c, target.memberOf, target.fieldName, consumerSide); memberSym != nil {
+			if instanceSub := c.TypeUniverse.InstanceSubstitution(target.memberOf); len(instanceSub) > 0 {
+				substituted := *memberSym
+				substituted.Typ = c.TypeUniverse.Substitute(memberSym.Typ, instanceSub)
+				memberSym = &substituted
+			}
+
 			sig := formatSymbolSignature(c.TypeUniverse, memberSym)
 			body := "```sova\n" + sig + "\n```"
 			if doc := strings.TrimSpace(memberSym.Doc); doc != "" {

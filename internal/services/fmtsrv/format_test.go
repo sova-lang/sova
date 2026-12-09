@@ -45,6 +45,14 @@ func work(n: int): int {
     return total
 }
 `},
+		{"nested generic closers and shifts", `on shared
+
+func nest(b: Box<Box<int>>, m: map<string, option<int> >): option<option<int>> {
+    let x = 8 >> 1
+    x >>= 1
+    return none
+}
+`},
 		{"concurrency primitives", `on shared
 
 func produce() {
@@ -101,6 +109,19 @@ func main() {
 		"// inner comment",
 		"/* block comment */",
 	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected output to contain %q, got:\n%s", want, out)
+		}
+	}
+}
+
+func TestNestedGenericClosersAreJoined(t *testing.T) {
+	out, err := Source("on shared\n\nlet a: option<option<int> > = none\nlet b = 8 >> 1\n")
+	if err != nil {
+		t.Fatalf("format: %v", err)
+	}
+
+	for _, want := range []string{"option<option<int>>", "8 >> 1"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected output to contain %q, got:\n%s", want, out)
 		}

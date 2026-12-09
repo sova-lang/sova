@@ -1,0 +1,47 @@
+package langsuite/stdlib on test
+
+import "std/sync"
+
+type SyncCounter {
+    value: int = 0
+    new() {}
+}
+
+func incrementGuarded(mu: sync.Mutex, wg: sync.WaitGroup, counter: SyncCounter) {
+    mu.lock()
+    counter.value = counter.value + 1
+    mu.unlock()
+    wg.done()
+}
+
+test "sync waitgroup waits for spawned tasks" {
+    let mu = new sync.Mutex()
+    let wg = new sync.WaitGroup()
+    let counter = new SyncCounter()
+    wg.add(3)
+    go incrementGuarded(mu, wg, counter)
+    go incrementGuarded(mu, wg, counter)
+    go incrementGuarded(mu, wg, counter)
+    wg.wait()
+    assert counter.value == 3
+}
+
+test "sync mutex lock and trylock" {
+    let mu = new sync.Mutex()
+    mu.lock()
+    let whileHeld = mu.tryLock()
+    assert whileHeld == false
+    mu.unlock()
+    let afterUnlock = mu.tryLock()
+    assert afterUnlock == true
+    mu.unlock()
+}
+
+test "sync rwmutex write after read" {
+    let rw = new sync.RWMutex()
+    rw.rlock()
+    rw.runlock()
+    rw.lock()
+    rw.unlock()
+    assert true
+}
