@@ -113,3 +113,21 @@ func main() {
 	requireNotContains(t, out.goSource, "output.go", "__sovaSessionRegistry", "base64.StdEncoding")
 	requireContains(t, out.goSource, "output.go", "__sovaSignSessionPayload", "hmac.Equal", "__sovaSessionSecret")
 }
+
+func TestSessionExprOutsideWiredBodyUsesCurrentSession(t *testing.T) {
+	out := compileWireSources(t, map[string]string{"app.sova": `package app on backend
+
+func whoIs(): string {
+    return @.user as string
+}
+
+wire func me(): string {
+    return whoIs() + (@.user as string)
+}
+
+func main() {
+}
+`})
+
+	requireContains(t, out.goSource, "output.go", "__sovaSessionRegistry", "__sovaCurrentSessionOrEmpty().User", "__session.User")
+}

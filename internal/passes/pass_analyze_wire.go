@@ -214,6 +214,10 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 		}
 	}
 
+	if !needsManager && p.usesSessionOutsideWiredBodies(pc) {
+		needsManager = true
+	}
+
 	if !needsManager {
 		for _, pkg := range pc.Pkgs {
 			sessionsAliases := map[ir.SymID]bool{}
@@ -262,6 +266,38 @@ func (p *PassAnalyzeWire) Run(pc *PassContext) error {
 	p.attachFrontendWireMethods(pc, frontendWires)
 	p.checkOffSessionCalls(pc, frontendWires)
 	return nil
+}
+
+func (p *PassAnalyzeWire) usesSessionOutsideWiredBodies(pc *PassContext) bool {
+	found := false
+	for _, pkg := range pc.Pkgs {
+		for _, f := range pkg.Files {
+			if f.Hir == nil || f.Hir.Side.Kind != ir.SideBackend {
+				continue
+			}
+
+			ir.WalkStmts(f.Hir.Statements, func(n ir.Node) ir.WalkAction {
+				switch x := n.(type) {
+				case *ir.FuncDeclStmt:
+					if x.IsWired {
+						return ir.WalkSkip
+					}
+
+				case *ir.SessionExpr:
+					found = true
+					return ir.WalkStop
+				}
+
+				return ir.WalkContinue
+			})
+
+			if found {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func (p *PassAnalyzeWire) stmtReferencesSessionsAPI(s ir.Stmt, aliases map[ir.SymID]bool, names map[string]bool) bool {

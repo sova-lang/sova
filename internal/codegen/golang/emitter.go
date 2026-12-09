@@ -906,7 +906,11 @@ func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext
 	case *ir.StringTemplateExpr:
 		return e.buildStringTemplateExpr(ctx, pkg, f, x)
 	case *ir.SessionExpr:
-		return jen.Id("__session")
+		if e.hasSessionParam() {
+			return jen.Id("__session")
+		}
+
+		return jen.Id("__sovaCurrentSessionOrEmpty").Call()
 	case *ir.ComposableCallExpr:
 		return e.buildComposableCall(ctx, pkg, f, x)
 	case *ir.ChanInitExpr:
@@ -3279,6 +3283,13 @@ func emitSessionsFreeFuncs(ctx *codegen.EmitContext, block *jen.Group) {
 		jen.Return(jen.Id("s")),
 	))
 
+	block.Add(jen.Func().Id("__sovaCurrentSessionOrEmpty").Params().Op("*").Id("fn____Session").Block(
+		jen.If(jen.Id("s").Op(":=").Id("__sovaCurrentSession").Call(), jen.Id("s").Op("!=").Nil()).Block(
+			jen.Return(jen.Id("s")),
+		),
+		jen.Return(jen.Op("&").Id("fn____Session").Values()),
+	))
+
 	block.Add(jen.Func().Id("__sovaPushWireVar").Params(jen.Id("name").String(), jen.Id("value").Any()).Block(
 		jen.List(jen.Id("raw"), jen.Id("err")).Op(":=").Qual("encoding/json", "Marshal").Call(jen.Id("value")),
 		jen.If(jen.Id("err").Op("!=").Nil()).Block(jen.Return()),
@@ -5211,6 +5222,14 @@ func (e *CodeEmitter) emitVarDeclStmt(ctx *codegen.EmitContext, pkg *ir.PackageC
 	})
 }
 
+func (e *CodeEmitter) hasSessionParam() bool {
+	return e.currentFunc != nil && funcTakesSessionParam(e.currentFunc)
+}
+
+func funcTakesSessionParam(s *ir.FuncDeclStmt) bool {
+	return s.IsWired && (!isRawWire(s) || rawWireUsesSession(s))
+}
+
 func (e *CodeEmitter) emitFuncDeclStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, block *jen.Group, s *ir.FuncDeclStmt) {
 	if hasBuiltinAnnotation(s.Annotations) {
 		return
@@ -5242,7 +5261,7 @@ func (e *CodeEmitter) emitFuncDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 		}
 
 		params := make([]jen.Code, 0, len(s.Params)+1)
-		if s.IsWired && (!isRawWire(s) || rawWireUsesSession(s)) {
+		if funcTakesSessionParam(s) {
 			params = append(params, jen.Id("__session").Op("*").Id("fn____Session"))
 		}
 
