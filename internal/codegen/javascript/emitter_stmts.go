@@ -1573,6 +1573,15 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		orig    string
 		binding string
 		bindKey string
+		json    bool
+	}
+
+	stringify := func(b paramBinding) string {
+		if b.json {
+			return "JSON.stringify(" + b.mangled + ")"
+		}
+
+		return "String(" + b.mangled + ")"
 	}
 
 	var bindings []paramBinding
@@ -1587,11 +1596,17 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 			b = "path"
 		}
 
+		var paramTyp ir.TypID
+		if param.Type != nil {
+			paramTyp = param.Type.Typ
+		}
+
 		bindings = append(bindings, paramBinding{
 			mangled: symNameWithUnused(ctx, pkg, param.Name.Sym),
 			orig:    param.Name.Name,
 			binding: b,
 			bindKey: key,
+			json:    codegen.WireParamNeedsJSON(ctx.Types, paramTyp),
 		})
 	}
 
@@ -1638,7 +1653,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		}
 
 		placeholder := ":" + a
-		repl := "${encodeURIComponent(String(" + binding.mangled + "))}"
+		repl := "${encodeURIComponent(" + stringify(binding) + ")}"
 		rawPath = strings.ReplaceAll(rawPath, placeholder, repl)
 	}
 
@@ -1687,7 +1702,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 	if len(queryBound) > 0 {
 		sb.WriteString("  const __qs = new URLSearchParams();\n")
 		for _, b := range queryBound {
-			sb.WriteString(fmt.Sprintf("  __qs.set(%q, String(%s));\n", b.bindKey, b.mangled))
+			sb.WriteString(fmt.Sprintf("  __qs.set(%q, %s);\n", b.bindKey, stringify(b)))
 		}
 
 		sb.WriteString("  const __qsStr = __qs.toString();\n")
@@ -1696,7 +1711,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 
 	sb.WriteString("  const __headers = {};\n")
 	for _, b := range headerBound {
-		sb.WriteString(fmt.Sprintf("  __headers[%q] = String(%s);\n", b.bindKey, b.mangled))
+		sb.WriteString(fmt.Sprintf("  __headers[%q] = %s;\n", b.bindKey, stringify(b)))
 	}
 
 	typedKind := stubTypedResponseKind(ctx, s)

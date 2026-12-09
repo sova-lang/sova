@@ -4717,11 +4717,11 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 
 			switch binding {
 			case "path":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("PathValue").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("PathValue").Call(jen.Lit(bindKey))))
 			case "query":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("URL").Dot("Query").Call().Dot("Get").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("URL").Dot("Query").Call().Dot("Get").Call(jen.Lit(bindKey))))
 			case "header":
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(bindKey))))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id("r").Dot("Header").Dot("Get").Call(jen.Lit(bindKey))))
 			case "cookie":
 				cookieRaw := paramName + "__cookie"
 				g.List(jen.Id(cookieRaw), jen.Id("_")).Op(":=").Id("r").Dot("Cookie").Call(jen.Lit(bindKey))
@@ -4729,7 +4729,7 @@ func (e *CodeEmitter) emitWiredHandler(ctx *codegen.EmitContext, pkg *ir.Package
 				g.If(jen.Id(cookieRaw).Op("!=").Nil()).Block(
 					jen.Id(paramName + "__val").Op("=").Id(cookieRaw).Dot("Value"),
 				)
-				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx.Types, paramTypeID, jen.Id(paramName+"__val")))
+				g.Id(paramName).Op(":=").Add(decodeStringToGo(ctx, pkg, paramTypeID, jen.Id(paramName+"__val")))
 			case "body":
 				g.Var().Id(paramName).Add(typeToGoWithContext(ctx, pkg, ctx.Types, paramTypeID))
 				g.If(jen.Id("raw").Op(",").Id("ok").Op(":=").Id("__body").Index(jen.Lit(bindKey)).Op(";").Id("ok")).Block(
@@ -4940,9 +4940,21 @@ func (e *CodeEmitter) emitWiredWSAdapter(ctx *codegen.EmitContext, pkg *ir.Packa
 	}))
 }
 
-func decodeStringToGo(tt *ir.TypeTable, typID ir.TypID, expr *jen.Statement) *jen.Statement {
+func decodeStringToGo(ctx *codegen.EmitContext, pkg *ir.PackageContext, typID ir.TypID, expr *jen.Statement) *jen.Statement {
+	tt := ctx.Types
 	if typID == 0 {
 		return expr
+	}
+
+	if codegen.WireParamNeedsJSON(tt, typID) {
+		goType := typeToGoWithContext(ctx, pkg, tt, typID)
+		return jen.Func().Params().Add(goType).BlockFunc(func(g *jen.Group) {
+			g.Var().Id("v").Add(typeToGoWithContext(ctx, pkg, tt, typID))
+			g.If(jen.Id("raw").Op(":=").Add(expr).Op(";").Id("raw").Op("!=").Lit("")).Block(
+				jen.Id("_").Op("=").Qual("encoding/json", "Unmarshal").Call(jen.Index().Byte().Parens(jen.Id("raw")), jen.Op("&").Id("v")),
+			)
+			g.Return(jen.Id("v"))
+		}).Call()
 	}
 
 	ty, ok := tt.GetByID(typID)
