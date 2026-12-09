@@ -259,6 +259,25 @@ func (p *PassDetectUnused) trackUsage(pc *PassContext, st ir.Stmt) {
 			p.trackUsage(pc, s.Body)
 		}
 
+	case *ir.SelectStmt:
+		for _, c := range s.Cases {
+			if c.ChanExpr != nil {
+				p.trackUsageExpr(pc, c.ChanExpr)
+			}
+
+			if c.SendValue != nil {
+				p.trackUsageExpr(pc, c.SendValue)
+			}
+
+			if c.Body != nil {
+				p.trackUsage(pc, c.Body)
+			}
+		}
+
+		if s.Default != nil {
+			p.trackUsage(pc, s.Default)
+		}
+
 	case *ir.TestDeclStmt:
 		p.trackUsage(pc, s.Body)
 	case *ir.GroupDeclStmt:
