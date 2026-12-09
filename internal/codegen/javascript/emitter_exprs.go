@@ -164,11 +164,24 @@ func (e *CodeEmitter) buildBinaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 
 	left := e.buildExpr(ctx, pkg, f, x.Left)
 	right := e.buildExpr(ctx, pkg, f, x.Right)
+	if x.Op == ir.OpAdd && x.GetType() == ctx.Types.PrimString() {
+		left = jsFormattedOperand(ctx, left, x.Left.GetType())
+		right = jsFormattedOperand(ctx, right, x.Right.GetType())
+	}
+
 	if x.Op == ir.OpDiv && jsIsIntegerType(ctx, x.Left.GetType()) && jsIsIntegerType(ctx, x.Right.GetType()) {
 		return jsTruncatedDivision(left, right)
 	}
 
 	return left.Op(string(x.Op)).Add(right)
+}
+
+func jsFormattedOperand(ctx *codegen.EmitContext, operand *jsgen.Statement, typ ir.TypID) *jsgen.Statement {
+	if !codegen.NeedsRuntimeFormat(ctx.Types, typ) {
+		return operand
+	}
+
+	return jsgen.Id("__sovaFormat").Call(operand)
 }
 
 func jsIsIntegerType(ctx *codegen.EmitContext, typ ir.TypID) bool {
@@ -586,7 +599,7 @@ func (e *CodeEmitter) buildStringTemplateExpr(ctx *codegen.EmitContext, pkg *ir.
 	for _, part := range x.Parts {
 		if part.Expr != nil {
 			sb.WriteString("${")
-			sb.WriteString(e.buildExpr(ctx, pkg, f, part.Expr).Render())
+			sb.WriteString(jsFormattedOperand(ctx, e.buildExpr(ctx, pkg, f, part.Expr), part.Expr.GetType()).Render())
 			sb.WriteByte('}')
 		} else {
 			sb.WriteString(escapeJSTemplateText(part.Lit))

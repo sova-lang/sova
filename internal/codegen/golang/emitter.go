@@ -91,6 +91,7 @@ func (e *CodeEmitter) Emit(ctx *codegen.EmitContext) error {
 
 		emitSovaErrorType(block)
 		emitSovaAnyIndex(block)
+		emitSovaPrintable(block)
 
 		if !testMode {
 			emitTestHarnessStubs(block)
@@ -1042,8 +1043,8 @@ func (e *CodeEmitter) buildBinaryExpr(ctx *codegen.EmitContext, pkg *ir.PackageC
 		fmtKey := leftFmtKey + rightFmtKey
 		return jen.Qual("fmt", "Sprintf").Call(
 			jen.Lit(fmtKey),
-			left,
-			right,
+			printableArg(ctx, left, x.Left.GetType()),
+			printableArg(ctx, right, x.Right.GetType()),
 		)
 	}
 
@@ -1723,7 +1724,7 @@ func (e *CodeEmitter) buildStringTemplateExpr(ctx *codegen.EmitContext, pkg *ir.
 	for _, part := range x.Parts {
 		if part.Expr != nil {
 			format.WriteString(fmtSprintfKey(part.Expr.GetType(), ctx.Types))
-			args = append(args, e.buildExpr(ctx, pkg, f, part.Expr))
+			args = append(args, printableArg(ctx, e.buildExpr(ctx, pkg, f, part.Expr), part.Expr.GetType()))
 		} else {
 			format.WriteString(strings.ReplaceAll(part.Lit, "%", "%%"))
 		}
