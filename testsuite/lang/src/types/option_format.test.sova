@@ -1,0 +1,50 @@
+package langsuite/types on test
+
+type Pt {
+    x: int = 0
+
+    func toString(): string {
+        return "Pt(" + (this.x as string) + ")"
+    }
+}
+
+test "present option concatenates as its value" {
+    let a: option<int> = 5
+    assert "a=" + a == "a=5"
+}
+
+test "none option concatenates as nil" {
+    let b: option<int> = none
+    assert "b=" + b == "b=<nil>"
+}
+
+test "option of float concatenates in shortest form" {
+    let c: option<float> = 2.5
+    assert "c=" + c == "c=2.5"
+}
+
+test "option of class concatenates with toString" {
+    let p: option<Pt> = new Pt(x: 7)
+    assert "p=" + p == "p=Pt(7)"
+}
+
+test "template formats present and none options" {
+    let a: option<int> = 5
+    let b: option<int> = none
+    let p: option<Pt> = new Pt(x: 1)
+    assert `a=${a} b=${b} p=${p}` == "a=5 b=<nil> p=Pt(1)"
+}
+
+test "template formats slices and maps of options" {
+    let a: option<int> = 3
+    let s: []option<int> = [a, none]
+    let m: map<string, option<int> > = {"k": a, "n": none}
+    assert `${s}` == "[3 <nil>]"
+    assert `${m}` == "map[k:3 n:<nil>]"
+}
+
+test "template formats options inside any" {
+    let a: option<int> = 4
+    let boxed: any = a
+    assert `${boxed}` == "4"
+}
