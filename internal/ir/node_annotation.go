@@ -31,6 +31,7 @@ const (
 	EmbedKindUnknown EmbedKind = iota
 	EmbedKindText
 	EmbedKindBytes
+	EmbedKindTextDirectory
 )
 
 type EmbedInfo struct {

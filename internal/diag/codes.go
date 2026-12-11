@@ -67,7 +67,7 @@ var (
 	ErrSynthMemberOnNonType           = templateErr(CategorySemantic, "synth `emit %s` can only be used inside a synth declared `on type T` (current target bind '%s' is not a type)")
 	ErrSynthSideMismatch              = templateErr(CategorySemantic, "synth '%s' is declared `on %s` and cannot be used in a file on side `%s` (the file's side must match, or be `shared` for backend/frontend-restricted synths)")
 	ErrEmbedNotConst                  = templateErr(CategorySemantic, "`@embed` requires a `const` declaration (got `let`); the embedded contents are baked in at compile time and cannot be reassigned")
-	ErrEmbedBadType                   = templateErr(CategorySemantic, "`@embed` on '%s' requires a declared type of `string` (for text) or `[]byte` / `bytes` (for binary); got %s")
+	ErrEmbedBadType                   = templateErr(CategorySemantic, "`@embed` on '%s' requires a declared type of `string` (for text), `[]byte` / `bytes` (for binary) or `map<string, string>` (for a directory of text files); got %s")
 	ErrEmbedBadPath                   = templateErr(CategorySemantic, "`@embed` path must be a relative path string literal (got %s); paths are resolved against the declaring file's directory")
 	ErrEmbedFileNotFound              = templateErr(CategorySemantic, "`@embed` on '%s' cannot find file %s (resolved to %s)")
 	ErrEmbedFileTooLarge              = templateErr(CategorySemantic, "`@embed` on '%s' refuses to embed %s (%d bytes); the size cap is %d bytes - raise it in sova.toml under `[build.embed] max-bytes` if you really need this")

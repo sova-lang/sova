@@ -53,6 +53,11 @@ func maybeStartBackend(cfg BuildConfig, enabled bool) (string, func(), error) {
 		return "", nil, fmt.Errorf("backend compile reported errors")
 	}
 
+	if err := stageEmbedAssets(c, tmpDir); err != nil {
+		cleanupTmp()
+		return "", nil, fmt.Errorf("stage @embed assets: %w", err)
+	}
+
 	port, err := resolvePort("127.0.0.1", 7080, false)
 	if err != nil {
 		cleanupTmp()
