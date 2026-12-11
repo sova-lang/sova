@@ -122,6 +122,31 @@ func BundleInPlace(entryJS string, nodePaths []string) error {
 	return nil
 }
 
+// BundleTestInPlace bundles entryJS together with the bare module imports it references into one classic script and overwrites entryJS with it. The test runners load the result without module support, so the bundle is an immediately invoked function and reaches the runner only through what entryJS assigns to globalThis.
+func BundleTestInPlace(entryJS string, nodePaths []string) error {
+	if entryJS == "" {
+		return fmt.Errorf("bundler: EntryJS is required")
+	}
+
+	result := api.Build(api.BuildOptions{
+		EntryPoints:    []string{entryJS},
+		Outfile:        entryJS,
+		AllowOverwrite: true,
+		Bundle:         true,
+		Format:         api.FormatIIFE,
+		Platform:       api.PlatformBrowser,
+		Target:         api.ES2022,
+		NodePaths:      nodePaths,
+		Loader:         staticAssetLoaders(),
+		Write:          true,
+	})
+	if len(result.Errors) > 0 {
+		return fmt.Errorf("bundler: esbuild reported %d error(s): %s", len(result.Errors), formatEsbuildMessages(result.Errors))
+	}
+
+	return nil
+}
+
 func buildManifest(files []api.OutputFile, assetsDir string) (Manifest, error) {
 	var m Manifest
 	for _, f := range files {

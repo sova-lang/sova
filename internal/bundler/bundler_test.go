@@ -159,3 +159,58 @@ func TestBundlerErrorsSurfaceAsGoError(t *testing.T) {
 		t.Errorf("error should mention esbuild, got: %v", err)
 	}
 }
+
+func TestBundleTestInPlaceProducesAClassicScriptWithGlobals(t *testing.T) {
+	dir := t.TempDir()
+	nodeModules := filepath.Join(dir, "node_modules")
+	pkgDir := filepath.Join(nodeModules, "tinypkg")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(`{"name":"tinypkg","main":"index.js"}`), 0o644); err != nil {
+		t.Fatalf("write package.json: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(pkgDir, "index.js"), []byte(`exports.shout = (s) => s.toUpperCase() + "!";`), 0o644); err != nil {
+		t.Fatalf("write index.js: %v", err)
+	}
+
+	outDir := filepath.Join(dir, ".output")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	entry := filepath.Join(outDir, "output.js")
+	if err := os.WriteFile(entry, []byte(`import * as __sova_mod_tinypkg from "tinypkg";
+async function __sovaJSTestRun(name) { return __sova_mod_tinypkg.shout(name); }
+globalThis.__sovaJSTestRun = __sovaJSTestRun;
+`), 0o644); err != nil {
+		t.Fatalf("write entry: %v", err)
+	}
+
+	if err := BundleTestInPlace(entry, []string{nodeModules}); err != nil {
+		t.Fatalf("bundle test in place: %v", err)
+	}
+
+	data, err := os.ReadFile(entry)
+	if err != nil {
+		t.Fatalf("read bundled entry: %v", err)
+	}
+
+	bundled := string(data)
+	for _, line := range strings.Split(bundled, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "import ") || strings.HasPrefix(trimmed, "export ") {
+			t.Fatalf("test bundle must be a classic script, found module syntax %q", trimmed)
+		}
+	}
+
+	if !strings.Contains(bundled, "toUpperCase") {
+		t.Fatalf("test bundle should inline the npm package:\n%s", bundled)
+	}
+
+	if !strings.Contains(bundled, "globalThis.__sovaJSTestRun") {
+		t.Fatalf("test bundle should keep the runner on globalThis:\n%s", bundled)
+	}
+}

@@ -108,6 +108,7 @@ async function __sovaJSTestRun(name) {
   catch (e) { return { failures: ctx.failures, panic: String(e && e.stack || e) }; }
   return { failures: ctx.failures, panic: "" };
 }
+globalThis.__sovaJSTestRun = __sovaJSTestRun;
 function __sovaJSTestRecord(ctx, source, location, vars) {
   ctx.failures.push({ source: source, location: location, hasOperands: false, vars: vars || {} });
 }
