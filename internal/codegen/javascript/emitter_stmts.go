@@ -1047,7 +1047,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 	if primaryCtor != nil && primaryCtor.Body != nil {
 		paramNames := make([]string, 0, len(primaryCtor.Params))
 		for _, p := range primaryCtor.Params {
-			name := symNameWithUnused(ctx, pkg, p.Name.Sym)
+			name := paramSymName(ctx, pkg, p.Name.Sym)
 			if p.Default != nil {
 				defStr := e.buildExpr(ctx, pkg, f, p.Default).String()
 				paramNames = append(paramNames, fmt.Sprintf("%s = %s", name, defStr))
@@ -1274,7 +1274,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 
 	for _, cast := range s.Casts {
 		castName := symName(ctx, cast.Sym)
-		paramName := symNameWithUnused(ctx, pkg, cast.Param.Name.Sym)
+		paramName := paramSymName(ctx, pkg, cast.Param.Name.Sym)
 		var body []jsgen.Code
 		if cast.Body != nil {
 			for _, stmt := range cast.Body.Stmts {
@@ -1681,7 +1681,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		}
 
 		bindings = append(bindings, paramBinding{
-			mangled: symNameWithUnused(ctx, pkg, param.Name.Sym),
+			mangled: paramSymName(ctx, pkg, param.Name.Sym),
 			orig:    param.Name.Name,
 			binding: b,
 			bindKey: key,
