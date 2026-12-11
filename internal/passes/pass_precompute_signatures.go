@@ -38,6 +38,10 @@ func (p *PassPrecomputeSignatures) Run(pc *PassContext) error {
 	}
 
 	for _, f := range pc.Pkg.Files {
+		p.delegate.preComputeTopLevelVarInits(pc, f.Hir.Statements)
+	}
+
+	for _, f := range pc.Pkg.Files {
 		p.delegate.preComputeStructCtors(pc, f.Hir.Statements)
 	}
 

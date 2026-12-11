@@ -1,0 +1,16 @@
+package langsuite/multipkg on test
+
+import "langsuite/multipkg/shapes" using { Point, pointAt }
+
+func sumOf(points: []Point): int {
+    let total = 0
+    for point in points {
+        total = total + point.x + point.y
+    }
+    return total
+}
+
+test "listed type name resolves in annotations" {
+    let points: []Point = [pointAt(1, 2), pointAt(3, 4)]
+    assert sumOf(points) == 10
+}

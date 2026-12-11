@@ -1,0 +1,9 @@
+package langsuite/oop on shared
+
+type LateMeter {
+    @reactive level: int = 0
+}
+
+type LateReadings {
+    total: int = 0
+}

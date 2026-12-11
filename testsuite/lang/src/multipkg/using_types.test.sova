@@ -1,0 +1,53 @@
+package langsuite/multipkg on test
+
+import "langsuite/multipkg/shapes" using *
+
+type Path {
+    points: []Point = [ ]
+    start: option<Point> = none
+    byName: map<string, Point> = {}
+    side: Side = Side.Left
+}
+
+func widthOf(points: []Point): int {
+    let width = 0
+    for point in points {
+        if point.x > width {
+            width = point.x
+        }
+    }
+    return width
+}
+
+func mirrored(point: Point): Point {
+    return pointAt(0 - point.x, point.y)
+}
+
+func describe(named: Named): string {
+    return named.label()
+}
+
+test "star imported type as parameter and return type" {
+    let point: Point = mirrored(pointAt(3, 4))
+    assert point.x == -3
+    assert point.y == 4
+}
+
+test "star imported type inside slice, option and map annotations" {
+    let path = new Path()
+    path.points = path.points + [pointAt(2, 1), pointAt(7, 1)]
+    path.start = pointAt(1, 1)
+    path.byName["end"] = pointAt(7, 1)
+    assert widthOf(path.points) == 7
+    assert path.points[0].x == 2
+    assert path.start!.y == 1
+    assert path.byName["end"].x == 7
+}
+
+test "star imported enum and interface in annotations" {
+    let path = new Path()
+    path.side = Side.Right
+    let side: Side = path.side
+    assert side == Side.Right
+    assert describe(new Marker(name: "a")) == "marker a"
+}
