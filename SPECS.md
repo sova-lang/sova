@@ -171,6 +171,7 @@ import "proj/other" using { triple, Thing }
 - RULE: Import resolution order: (1) `std/...` -> bundled stdlib (`$SOVA_HOME/std`, `<binary dir>/std`, `<binary dir>/../std`, `./std`); (2) a `[dependencies]` entry in `sova.toml` whose name prefixes the path; (3) directory `<project root>/<path>`; (4) any `.sova` file under the project declaring `package <path>`. Unresolved -> `cannot resolve import`.
 - RULE: Directory layout is convention only; the `package` line is authoritative. Convention: `src/util/*.sova` declares `package <app>/util`.
 - RULE: Qualified access is at most one level: `pkg.Name` (types: `pkg.Type`, `new pkg.Type(...)`, `implements pkg.Iface`).
+- RULE: `using *` and `using { ... }` bring values, functions and types into scope. A type name imported this way works in every type annotation, alone or nested (`Point`, `[]Point`, `option<Point>`, `map<string, Point>`), as a parameter, return, field or `let` type. A type of the current package with the same name wins; among several `using` imports the first one in the file that declares the name wins.
 - RULE: Visibility is name-based. Top-level names starting with exactly one `_` are package-private (`ERR.SEM.0039` on cross-package use). Names starting with `__` are exempt (framework-internal convention). There is no `pub`/`export`.
 - RULE: Side import matrix: `shared` files import only `shared` packages; `backend` imports `shared|backend`; `frontend` imports `shared|frontend`. A package whose files mix sides, or that contains a `wire` declaration, counts as `shared`.
 - `using X = T` (type alias) is a different statement; see Types.
@@ -311,7 +312,7 @@ Operator typing (from `synthesizeBinaryExprType`):
 | `op` overload | left operand is a struct with `op +`, `op -`, `op *`, `op /`, `op %`, `op ==` | method return type |
 
 - NOTE: Because of an operator-grouping bug, `a - "s"` (any of `- * /` with a string RIGHT operand) is typed `string`. Do not rely on it.
-- RULE: String ordering comparisons (`"a" < "b"`) are rejected. Use std/strings helpers.
+- RULE: String ordering comparisons (`"a" < "b"`) are rejected. Use `strings.compare(a, b)` from `std/strings`, for example `strings.compare(a, b) < 0`.
 - RULE: `==` on structs without `op ==` is reference identity on both backends. `!=` does NOT dispatch to `op ==`.
 - RULE: `int / int` truncates toward zero on both sides (`17 / 5` -> `3`, `-17 / 5` -> `-3`; JS emits `Math.trunc(a / b)`). `/=` on an int target truncates too. `%` keeps the sign of the dividend on both sides. Float division is exact.
 - RULE: Float arithmetic follows IEEE-754 double semantics with rounding after every operation on both backends, including constant expressions and `const` declarations: `println(0.1 + 0.2)` prints `0.30000000000000004` and `0.1 + 0.2 == 0.3` is `false` on Go and JS.
@@ -324,7 +325,7 @@ Operator typing (from `synthesizeBinaryExprType`):
 - `s[i]`: slices/arrays need `int` index -> elem; maps need key-assignable index -> value; `string[i]` -> `byte`; `any[i]` -> `any` (runtime helper for JSON-ish data).
 - `e[lo:hi]`, `e[:hi]`, `e[lo:]`: `int` bounds; slice -> same slice type; array -> `[]T`; string -> `string`.
 - `m.key` on `map<string, V>` (or `map<any, V>`) is sugar for `m["key"]`.
-- Missing map key: Go returns zero value, JS returns `undefined`.
+- RULE: Reading a missing key of a statically typed map gives the zero value of the value type on both sides: `0` for `int`/`float`/`byte` and numeric enums, `""` for `string`, `false` for `bool`, an empty slice or map for `[]T`/`map<K,V>`, and `none` for `option<T>`, `any`, types and functions (JS emits `(m[k] ?? zero)`). The same holds for the `m.key` sugar and for compound assignment: `m[k] += 1` on a missing key starts from the zero value. A value indexed through `any` is not covered. To tell a missing entry from a stored zero use `maps.has(m, k)` from `std/maps`.
 - RULE: `str[i]` yields a `byte` number on both sides (JS emits `charCodeAt(i)`; identical to Go for ASCII, JS returns the UTF-16 code unit for non-ASCII text).
 
 #### Calls, named args, defaults, varargs, generics
@@ -437,6 +438,7 @@ let _, r2 = divmod(9, 4)  // discard
 - RULE: `let x = none` is accepted but useless; always annotate: `let x: option<int> = none`.
 - RULE: Redeclaring a name in the same scope is an error (`ERR.SEM.0001`); shadowing in a nested block is allowed.
 - RULE: Assigning to a `const` (`=`, compound assignment, multi-assignment, `++`/`--`) is a compile error (`ERR.SEM.0077`). Use `let` for values that change.
+- RULE: A top-level `let`/`const` is usable from every file of its package regardless of file or declaration order when its type is known up front: it carries a type annotation, or its initializer is an int, float, bool or string literal or a `new T(...)` of a non-generic type of the same package. Any other unannotated initializer (a call, an arithmetic expression, a `new` of a generic or imported type) is typed only once inference reaches its declaration, so a use in an earlier file fails with "Unknown base type"; annotate such a global.
 - RULE: Top-level `let`/`const` are package globals. Top-level non-declaration statements (calls, assignments, `if`, `for`, `while`, `switch`, blocks) run once at program start on both sides, in file order, after all globals are initialized and before `main` (Go: package `init`; JS: after all declarations, before the `main` call).
 
 #### Assignment
@@ -1063,7 +1065,7 @@ wire func ping(): string {
 - RULE: Call a frontend wire only through a session handle. A bare call is ERR.SEM.0021.
 - Calling a void frontend wire is fire-and-forget. If the session is disconnected, the call is dropped, unless `buffer` is set.
 - Calling a non-void frontend wire returns `T` directly (NOT a tuple). It BLOCKS the goroutine until the client replies, with no timeout. If the session is not connected, or the client throws, the result is the zero value.
-- Frontend wires turn on the session manager and the WS endpoint `/__sova/ws`. The client auto-connects on DOMContentLoaded and reconnects with backoff (1s doubling, max 30s).
+- Frontend wires turn on the session manager and the WS endpoint `/__sova/ws`. The client auto-connects on DOMContentLoaded and reconnects with backoff (1s doubling, max 30s). `rpc.onConnect`, `rpc.onDisconnect` and `rpc.isConnected` expose the connection state to frontend code.
 
 ### Backend wires over WebSocket (`transport: "ws"`)
 
@@ -1176,6 +1178,11 @@ In Go test builds, it switches the current session to a named test session (`""`
 - `rpc.abort(ctx)`. The call then resolves as 401.
 - `rpc.fnName(ctx)`, `rpc.method(ctx)`, `rpc.url(ctx)`
 - `rpc.onServerVar(name, fn: func(any))`
+- `rpc.onConnect(fn: func(bool)): func()`. Runs every time the WS connection opens. The argument is `false` for the first connection of the page and `true` for every reconnect.
+- `rpc.onDisconnect(fn: func()): func()`. Runs when an open WS connection closes. It does not run for an attempt that never opened.
+- `rpc.isConnected(): bool`
+- RULE: After a reconnect the backend may hold a NEW session for the client: the registry is in memory, so a restart or an expired grace period drops the old one together with its rooms. Rejoin rooms and reload state in `rpc.onConnect` when the argument is `true`. The next HTTP wire call of such a session answers 401 until it is authenticated again (see `rpc.onUnauthorized`).
+- A handler registered while the connection is already open does not run for that connection. In a build without the WS endpoint the handlers never run and `isConnected()` is `false`.
 
 ## Concurrency
 
@@ -1249,7 +1256,7 @@ Rules and known defects:
 | Command | Behavior |
 |---|---|
 | `sova dev [file\|dir]` | Watch, recompile, and `go run` the backend with `SOVA_DEV=1`. One process serves wires and the frontend with live reload (SSE `/__sova/dev/sse`). Port: `[serve].port` (default 5173), falling back to the next free port unless `--strict-port`. Overrides: `--port`, `--host`. |
-| `sova run` | Compile once and run in the foreground. Same port rules as dev, no watcher. |
+| `sova run` | Compile once and run in the foreground. Same port rules as dev, no watcher. The frontend is served like in dev, but without the live reload script: a page stays open across a backend restart. |
 | `sova build [--dist dist] [--name N] [--target os/arch,...]` | Production binary `dist/<name>`. Name: `--name`, then `[build].output_name` (default `output`, so the default binary is `dist/output`). The frontend bundle and `index.html` are embedded with `go:embed`. NOTE: there is no `--prod` flag. |
 
 - The backend binary runs the user `main()` FIRST, synchronously, and then boots the HTTP server. RULE: `main()` on the backend must return. Use `go { }` for background work.
@@ -1335,7 +1342,7 @@ Wire binding annotations on parameters (`@query`, `@path`, `@header`, `@cookie`,
 |---|---|---|---|
 | `@reactive` | type field (any side); top-level `wire let` | none | Field: storage moves to `_name`. JS gets a tracking getter, a setter, `set<Name>(v)` and `observe<Name>(fn): func()`. Go gets `set<Name>`/`observe<Name>`. Every `obj.f = v` assignment goes through the setter. Wire let: the frontend gets a reactive cell, and backend writes push to clients. |
 | `@structTag(k, v)` | field (accepted on other targets but has no effect there) | exactly 2 strings, `k` non-empty | Adds `k:"v"` to the Go struct tag. Multiple tags with the same `k` are joined with one space. Every field not prefixed with `__` gets `json:"<name>"` automatically unless you set your own `json` tag. A wrong shape gives `ERR.SEM.0040`. |
-| `@embed(path)` | top-level `const` of type `string`, `[]byte` or `bytes`; type field of the same types | 1 relative path string | Bakes the file contents in at compile time. See Embed. |
+| `@embed(path)` | top-level `const` of type `string`, `[]byte`, `bytes` or `map<string, string>`; type field of the same types | 1 relative path string | Bakes the file contents in at compile time; a `map<string, string>` target bakes in a whole directory. See Embed. |
 | `@asset(path, to:, quality:, maxWidth:, maxHeight:)` | top-level `const` of type `string` | path + optional named or positional options (positional order is to, quality, maxWidth, maxHeight) | Stages the file as a static asset and sets the const to its URL `"/__sova/<stem>-<sha256[:16]><ext>"`. Optional image transcoding. See Assets. |
 | `@cssClass` | param, field | none | Metadata for the LSP only: marks the slot as a CSS class for completion, hover, go-to-definition, references, and unknown-class warnings. No codegen effect. Strix uses it on `HtmlElement.class`. |
 | `@query(name?)` `@path(name?)` `@header(name?)` `@cookie(name?)` `@body` | parameter of a `wire func` (backend) | optional rename string | Chooses where the HTTP wire handler reads the parameter. Two different bindings on one param give a diagnostic. `@path` requires a `:name` placeholder in an overridden path. |
@@ -1518,10 +1525,13 @@ type Widget {
     @embed("./tpl.txt")
     template: string = ""
 }
+
+@embed("./migrations")
+const Migrations: map<string, string> = {}
 ```
 - Target: either a top-level `const` (`ERR.SEM.0056` for a `let`, or for a declaration with more than one target), or a type field. Fields have no `const` requirement.
-- Type: `string` is read as UTF-8 text. `[]byte` or `bytes` is read as raw binary. Any other type gives `ERR.SEM.0057`.
-- The initializer is a required placeholder (`""` or `[]`). It is discarded.
+- Type: `string` is read as UTF-8 text. `[]byte` or `bytes` is read as raw binary. `map<string, string>` embeds a directory (see Directory embeds). Any other type gives `ERR.SEM.0057`.
+- The initializer is a required placeholder (`""`, `[]` or `{}`). It is discarded.
 - Path: argument 0, a relative string after folding. It is resolved against the directory of the declaring source file, not the project root, and this also holds for dependency packages.
   - absolute or non-string path: `ERR.SEM.0058`
   - missing file or a directory: `ERR.SEM.0059`
@@ -1539,6 +1549,19 @@ STATUS: planned. The error message mentions `[build.embed] max-bytes`, but the m
 
 - An embed in a shared file produces both sides from the same content.
 - `sova dev` watches embedded files and recompiles when they change.
+- `sova test` stages embedded files too, so `@embed` constants work in test builds on both sides.
+
+### Directory embeds
+```sova
+@embed("./migrations")
+const Migrations: map<string, string> = {}
+```
+- RULE: A target of type `map<string, string>` must point at a directory. Every regular file below it is read as UTF-8 text, recursively. The key is the path relative to that directory with `/` separators (`"0001_init.sql"`, `"seed/0001_data.sql"`). Files are visited in lexical order; map iteration order is not guaranteed, so sort the keys when order matters.
+- Works on a top-level `const` and on a type field, on every side. The content is inlined as a map literal on both backends; there is no `//go:embed` for directories.
+- A directory path on a `string` or bytes target gives `ERR.SEM.0059` ("is a directory"). A file path on a map target gives `ERR.SEM.0059` ("is not a directory").
+- The 8 MiB cap applies to the sum of all files in the directory (`ERR.SEM.0060`).
+- SCSS preprocessing does not run for directory embeds.
+- `sova dev` watches the files that existed at the last compile. A file added to the directory is picked up by the next recompile.
 
 ### SCSS (`internal/scss`)
 - If the path ends in `.scss` or `.sass`, the compiled CSS is embedded instead of the raw file. The compiler shells out to `sass` or `dart-sass`, found on PATH.
@@ -1566,6 +1589,7 @@ mixin Composable {
 ```
 `Composable` is declared in `std/__globals__`, so no import is needed.
 - RULE: A type is composable if its `with` clause names `Composable`, either unqualified or as `__globals__.Composable`. The compiler then sets `IsComposable`.
+- RULE: A composable type can be used before its declaration: in an earlier file of the package or above its `type` in the same file. `T(args)`, `T(args) { ... }` and the bare child `T { ... }` all resolve regardless of order.
 - RULE: For a composable type `T`, you can write `T(args)` without `new`. Named args bind to the synthetic field ctor or a matching user ctor. A non-composable type still requires `new` (`Foo(a: 1)` gives "expected function").
 
 ### Composable call grammar
@@ -1621,8 +1645,9 @@ Then `for it in self.items { self.row(it) }`.
 ### Packages
 | import path | contents |
 |---|---|
-| `strix` (core) | `effect`, `computed`, `Computed<T>`, `batch`, `untracked`, `flushSync`, `mount`, `unmount`, `MountRecord`, `registerAdapter`, `Component`, lifecycle hooks, `Slot`, `findSlot`, `Style`, `StyleUnscoped`, `appCss`, `Binding`, `bind`, `StrixApp`, `createApp` |
-| `strix/dom` | `HtmlElement` mixin; element composables; `Show`, `For` |
+| `strix` (core) | `effect`, `onDispose`, `computed`, `Computed<T>`, `batch`, `untracked`, `flushSync`, `mount`, `unmount`, `MountRecord`, `registerAdapter`, `Component`, lifecycle hooks, `Slot`, `findSlot`, `Style`, `StyleUnscoped`, `appCss`, `Binding`, `bind`, `StrixApp`, `createApp` |
+| `strix/dom` | `HtmlElement` mixin; element composables; `Tag`, `NodeRef`, `mountElement`; `Show`, `For` |
+| `strix/svg` | `SvgElement` mixin; SVG element composables (`Svg`, `G`, `Path`, `Use`, ...) |
 | `strix/trail` | router: `Route`, `Trail`, `TrailView`, `Link`, `push`, `replace`, `back`, `forward`, `currentPath`, `currentParams`, `param` |
 | `strix/nest` | stores: `Store` mixin, `useNest` |
 | `strix/tongue` | i18n: `Tongue`, `t`, `setLocale`, `locale` |
@@ -1679,7 +1704,8 @@ type Counter with Composable, Component {
 - A component's own `children` field holds what the user passed in its body. Read it with `this.children` or `findSlot`.
 - Lifecycle hooks are free functions, called inside `view()` or inside code reached from it:
   - `onMount(fn)`: runs after the component's subtree is mounted.
-  - `onUnmount(fn)`: runs from `unmount(rec)`.
+  - `onUnmount(fn)`: runs when the component is unmounted: from `unmount(rec)`, when a `Show` around it hides, or when its `For` row is removed.
+  - Mounting the same component instance again (a `Show` that hides and shows) calls `view()` again and starts with empty hook lists, so hooks registered by an earlier mount do not run twice.
   - `onBeforeUpdate(fn)` and `onUpdated(fn)`: accepted, but see the NOTE below.
   - Outside `view()` these calls do nothing.
 
@@ -1687,11 +1713,15 @@ NOTE: `onBeforeUpdate` and `onUpdated` callbacks are stored but never invoked by
 NOTE: The docs show lifecycle as methods (`func onMount() {}` on the type). Such methods are never called. Use `onMount(func() { ... })` inside `view()`.
 
 ### DOM elements (`strix/dom`)
-`mixin HtmlElement { @cssClass class: any = ""; id: any = ""; style: any = ""; title: any = "" }`
+`mixin HtmlElement { @cssClass class: any = ""; id: any = ""; style: any = ""; title: any = ""; attrs: any = none; ref: any = none }`
 
 | element types | extra fields beyond HtmlElement |
 |---|---|
-| `Div Span P H1..H6 Section Nav Main Header Footer Article Aside Ul Ol Li Table Thead Tbody Tr Pre Code Em Strong Hr Br` | none |
+| `Div Span P H1..H6 Section Nav Main Header Footer Article Aside Ul Ol Li Table Thead Tbody Tr Pre Code Em Strong I B Small Sup Sub Kbd Abbr Blockquote Figure Figcaption Dl Dt Dd Summary Legend Hr Br` | none |
+| `Tag` | `tag` (the element name, default `"div"`): renders any element, including custom elements |
+| `Details` | `open`, `onToggle` |
+| `Dialog` | `open`, `onClose`, `onCancel` |
+| `Fieldset` | `disabled` |
 | `Button` | `onClick`, `disabled`, `kind` (maps to the `type` attribute, default `"button"`) |
 | `A` | `href`, `target`, `onClick` |
 | `Img` | `src`, `alt`, `width`, `height` |
@@ -1703,13 +1733,19 @@ NOTE: The docs show lifecycle as methods (`func onMount() {}` on the type). Such
 | `Option` | `value`, `selected` |
 | `Td`, `Th` | `colspan`, `rowspan` |
 
-All fields are typed `any`. Only the declared fields can be passed as named args, because ctor matching is strict. Arbitrary `data-*` attributes are not possible.
+All fields are typed `any`. Only the declared fields can be passed as named args, because ctor matching is strict. Every other attribute and event goes through `attrs`.
 
-Attribute rules (`__domMount`, applied to every own property except `children` and names starting with `_`):
+- `attrs` is a map from the attribute name AS WRITTEN IN HTML to its value: `Div(attrs: {"data-stat": "str.mod", "aria-label": "Strength", "role": "button"})`. The values follow the attribute rules below, so a function is a reactive attribute and `"onPointerdown": func() { ... }` is an event listener. Keys are not aliased (`"for"`, not `forAttr`).
+- RULE: `false` removes an attribute. ARIA states that need the text `false` take the string: `"aria-pressed": func(): any { ... return "false" }`.
+- `ref` receives the created DOM node right after it was appended to its parent and before its children are mounted. It is either a callback `func(node: any)` or a `NodeRef` (`type NodeRef { node: any = none; func isMounted(): bool }`), whose `node` is set. Read the node in `onMount` or later. This is the hook for code that needs the real node, for example a third-party editor.
+- `func mountElement(node: any, parent: any, tagName: string, namespace: string, aliases: map<string, string>): any` is the public building block for element packs outside `strix/dom`: call it from `mountSelf`. `namespace` is `""` for HTML. `aliases` maps field names to attribute names.
+
+Attribute rules (`__domMount`, applied to every own property except `children`, `attrs`, `ref`, `tag` and names starting with `_`, then to every entry of `attrs`):
 - value `none`/null: skipped. `false` or `""`: the attribute is removed. `true`: the attribute is present with an empty value.
 - `class` is written to `className`. A `style` value that is an object is applied property by property.
 - A function value whose key matches `on[A-Z]...` becomes `addEventListener(lowercase(key[2:]), fn)`. For example `onClick` listens for `click`, and `onKeydown` for `keydown`.
 - Any other function value becomes a reactive attribute: `effect(() => applyAttr(k, v()))`. Example: `disabled: func(): bool { return self.busy }`.
+- `value` on `Input` and `Textarea` and `checked` on `Input` (through `attrs`) are written to the live DOM property (`el.value`, `el.checked`), not to the HTML attribute. A function value therefore replaces what the user typed whenever it re-runs, and `none`, `false` or `""` clear the field. `Select` still writes `value` as an attribute; use `bind` there.
 - `bind: Binding` sets up two-way binding. An effect copies `get()` into `el.value` (`el.checked` when `kind: "checkbox"`), and the `input` (`change`) event calls `set(e.target.value | e.target.checked)`.
 
 ### Show / For
@@ -1728,9 +1764,55 @@ Ul {
     )
 }
 ```
-- `Show(cond)`: `cond` must be a function. An effect clears the placeholder and re-mounts the body children whenever the result changes or anything it reads changes. Children are re-created, not cached.
+- `Show(cond)`: `cond` must be a function. An effect evaluates it and touches the body only when the result flips. While the result stays truthy the mounted nodes are kept, even if a value read by `cond` changes (`cond: func(): bool { return self.current != none }` keeps the subtree when `current` is replaced by another value). Hiding unmounts the children: their effects stop and their `onUnmount` hooks run. Showing again mounts the same child instances anew.
+- Reads made while the children of a `Show` are mounted are not recorded as dependencies of the `Show`. Only `cond` decides.
 - `For(each, render, key?)`: `each` returns an array. `key` defaults to identity. Rows are diffed by key: added and removed rows are mounted and unmounted, and kept rows are moved. A kept row is re-rendered if its item is not shallow-equal to the previous one.
-- Both render into a `<span style="display:contents">` placeholder and keep the current style scope.
+- Both render into a `<span style="display:contents">` placeholder and keep the current style scope. Inside an SVG (any parent in the SVG namespace except `foreignObject`) the placeholder is a `<g>`.
+- NOTE: The placeholder is a real element between the parent and the rendered rows. Child combinators and structural pseudo-classes written against the parent (`ul > li`, `:first-child`, `:nth-child`) do not see the rows as direct children. Layout is not affected (`display: contents`).
+
+### SVG elements (`strix/svg`)
+```sova
+import "strix/svg" using *
+
+Svg(class: "arms", viewBox: "0 0 100 120", attrs: {"aria-hidden": "true"}) {
+    Defs() {
+        ClipPath(id: "shield") { Path(d: shieldPath) }
+    }
+    G(clipPath: "url(#shield)") {
+        Rect(width: "100", height: "120", fill: func(): any { return self.fieldColor })
+    }
+    Path(d: shieldPath, fill: "none", stroke: "currentColor", strokeWidth: "4")
+}
+```
+- Every element is created with `createElementNS("http://www.w3.org/2000/svg", tag)` (`svg.Namespace`). HTML element composables do not work inside an SVG, and SVG composables do not work outside of one.
+- `mixin SvgElement { @cssClass class, id, style, fill, fillOpacity, fillRule, stroke, strokeWidth, strokeLinecap, strokeLinejoin, strokeDasharray, strokeDashoffset, strokeOpacity, opacity, transform, clipPath, clipRule, mask, onClick, attrs, ref }`. All fields are `any` and follow the attribute rules of `strix/dom`, including reactive function values.
+- Camel case fields listed in `svg.AttributeNames` are written hyphenated (`strokeWidth` to `stroke-width`, `clipPath` to `clip-path`, `textAnchor` to `text-anchor`, `stopColor` to `stop-color`). All other fields keep their name (`viewBox`, `preserveAspectRatio`, `gradientUnits`). Anything else goes through `attrs` by its written name.
+
+| element types | extra fields beyond SvgElement |
+|---|---|
+| `Svg` | `viewBox`, `width`, `height`, `preserveAspectRatio`, `role` |
+| `G Defs Title Desc` | none |
+| `Symbol` | `viewBox`, `preserveAspectRatio` |
+| `Use` | `href`, `x`, `y`, `width`, `height` |
+| `Path` | `d`, `pathLength` |
+| `Circle` | `cx`, `cy`, `r` |
+| `Ellipse` | `cx`, `cy`, `rx`, `ry` |
+| `Rect` | `x`, `y`, `width`, `height`, `rx`, `ry` |
+| `Line` | `x1`, `y1`, `x2`, `y2` |
+| `Polygon`, `Polyline` | `points` |
+| `Text` | `x`, `y`, `dx`, `dy`, `textAnchor`, `dominantBaseline` |
+| `Tspan` | `x`, `y`, `dx`, `dy` |
+| `Image` | `href`, `x`, `y`, `width`, `height`, `preserveAspectRatio` |
+| `ClipPath` | `clipPathUnits` |
+| `Mask` | `x`, `y`, `width`, `height`, `maskUnits` |
+| `LinearGradient` | `x1`, `y1`, `x2`, `y2`, `gradientUnits`, `gradientTransform` |
+| `RadialGradient` | `cx`, `cy`, `r`, `fx`, `fy`, `gradientUnits`, `gradientTransform` |
+| `Stop` | `offset`, `stopColor`, `stopOpacity` |
+| `Pattern` | `x`, `y`, `width`, `height`, `patternUnits`, `patternTransform`, `viewBox` |
+| `ForeignObject` | `x`, `y`, `width`, `height` |
+
+- `Show` and `For` from `strix/dom` work inside an SVG (see the placeholder rule above).
+- The element names of `strix/svg` and `strix/dom` do not overlap, so both can be imported with `using *` in one file.
 
 ### Slots
 ```sova
@@ -1747,14 +1829,17 @@ Usage: `Card() { Slot(name: "header") { H1 { "Title" } } }`.
 ### Reactivity runtime (`strix` core)
 | API | signature | semantics |
 |---|---|---|
-| `effect` | `(fn: func()): func()` | Runs `fn` now and records every `@reactive` read. Re-runs on a microtask when any of them changes; dependencies are re-collected on each run. Returns a stop function. |
+| `effect` | `(fn: func()): func()` | Runs `fn` now and records every `@reactive` read. Re-runs on a microtask when any of them changes; dependencies are re-collected on each run. Returns a stop function. An effect created while a node is being mounted is owned by that node (see below). |
+| `onDispose` | `(fn: func())` | Registers `fn` to run when the node being mounted right now is unmounted. Does nothing outside of a mount. |
 | `computed<T>` | `(fn: func(): T): Computed<T>` | Result is in `.value`, which is `@reactive`. `.stop()` disposes it. |
 | `batch` | `(fn: func())` | Defers scheduled effects until the outermost `batch` returns, then flushes synchronously. Re-entrant. |
-| `untracked<T>` | `(fn: func(): T): T` | Reads inside `fn` are not recorded. |
+| `untracked<T>` | `(fn: func(): T): T` | Reads inside `fn` are not recorded. An effect created inside `fn` still records its own reads. |
 | `flushSync` | `()` | Runs pending effects now. |
 
 - Multiple writes within one task flush once, on a microtask.
 - An effect that writes a field it reads loops forever. Do not write state inside `view()`.
+- RULE (ownership): every effect created during `mountSelf`, inside an adapter or inside a component's `view()` belongs to the mount record of that node. This covers reactive attributes, reactive text, `Show`, `For`, `bind` and explicit `effect` or `computed` calls in `view()`. Unmounting the node stops them, so a removed subtree no longer reacts to state changes. An element pack that mounts children itself (a type with `__strixOwnsChildren`) keeps the records returned by `__mountInto` and releases them in an `onDispose` callback.
+- An effect created outside of a mount (in `main`, in an event handler) has no owner. Stop it with the function `effect` returns.
 - A `@reactive wire let` read on the frontend is tracked the same way. Without `@reactive`, every read is an async fetch and does not subscribe.
 
 NOTE: The docs mention `runtime.flush()`. The real API is `flushSync()`.
@@ -2049,6 +2134,7 @@ dayjs = { path = "../dayjs-sova" }
 dayjs    = "^1.11"                                            # bare semver range
 stripeJs = { package = "@stripe/stripe-js", version = "^2.0" } # alias != npm name
 chalk    = { version = "^5.0", default = true }               # force default import
+editor   = { package = "@scope/editor", version = "^3.0", bindings = false } # install only, bindings are handwritten
 ```
 
 | `[npm-dependencies]` field | Meaning | Default |
@@ -2056,6 +2142,7 @@ chalk    = { version = "^5.0", default = true }               # force default im
 | `version` | npm semver range | `"latest"` |
 | `package` | real npm name when it differs from the alias key | alias key |
 | `default` | `true`: generate `extern default "<pkg>"`; `false`: namespace import | auto-detected from `.d.ts` (`export =` / `export default`) |
+| `bindings` | `false`: install the package but generate no Sova bindings; the project binds it with its own `extern "<pkg>"` declarations | `true` |
 
 DependencySpec fields for `[dependencies]`: `version`, `git`, `tag`, `branch`, `rev`, `path`, `subdir`, `workspace`. Also `[dev-dependencies]`, `[overrides]`, `[workspace] members/default-members/dependencies`.
 
@@ -2066,11 +2153,13 @@ Go module dependencies are NOT declared in `sova.toml`; they come from `@version
 1. Collect `[npm-dependencies]` from the project (DIRECT) and, recursively, from every Sova dependency's `sova.toml` (TRANSITIVE).
 2. Cache key = sha256 of the merged table, stored in `.sova/npm/.cache-key`. If unchanged and bindings present: skip.
 3. Write synthetic `.sova/npm/package.json`, run `npm install` in `.sova/npm/`; install `@types/<pkg>` fallbacks for packages without own `.d.ts`.
-4. DIRECT deps only: run `ts2sova-generator` to translate `.d.ts` into Sova bindings under `.sova/npm/bindings/<alias>/` (requires `SOVA_TS2SOVA_BUNDLE=/path/bundle.js` (node) or `SOVA_TS2SOVA_DEV_REPO=/path/repo` (bun)). TRANSITIVE deps are install-only; their Sova bindings must be committed in the library package.
+4. DIRECT deps only, and only those without `bindings = false`: run `ts2sova-generator` to translate `.d.ts` into Sova bindings under `.sova/npm/bindings/<alias>/` (requires `SOVA_TS2SOVA_BUNDLE=/path/bundle.js` (node) or `SOVA_TS2SOVA_DEV_REPO=/path/repo` (bun)). TRANSITIVE deps are install-only; their Sova bindings must be committed in the library package.
 5. Generated binding sources are compiled together with the project (`package <alias>`; `import "<alias>"`).
 6. esbuild bundles `output.js` with `NodePaths = [.sova/npm/node_modules]`, resolving the bare imports emitted by `extern "<pkg>"`. `sova build` writes a minified, hashed bundle into `assets/`. `sova dev` and `sova run` bundle `output.js` in place (unminified, linked source map chained to the Sova sources) after every compile; this step is skipped when the project has no npm dependencies.
 
 - RULE: Recommended workflow: a library author generates bindings once, commits them in a Sova package with `[npm-dependencies]`; consumers add that package under `[dependencies]` and need only `node`/`npm`.
+- RULE: `bindings = false` is the way to bind a package by hand, for example when its `.d.ts` is too large or uses shapes ts2sova cannot translate. The package is installed and bundled like any other, no `import "<alias>"` package exists for it, and every use goes through `extern "<pkg>" { ... }` blocks in the project. Changing the key changes the cache key; bindings generated earlier for that alias are removed.
+- `sova test` runs steps 1-5 as well. When the project has npm dependencies, the emitted test `output.js` is bundled in place into one classic script (esbuild, IIFE format, same `NodePaths`) before the JS runner (goja or `--browser`) loads it, so tests may call code that imports npm packages. With `--browser` the packages load eagerly, as in the built app. For goja each generated `import` becomes a proxy that loads its package on first use, so a package that needs a DOM or an engine feature goja lacks fails only the tests that touch it and the other JS tests keep running. Test such code with `--browser`.
 - `sova dev` and `sova run` run steps 1-6 once at startup (install and bindings use the same cache key), compile the generated binding sources with the project on every recompile, and serve the bundled `output.js`.
 
 Cache layout:
@@ -2166,6 +2255,7 @@ public_prefix = "PUBLIC_"
 | `std/json` | shared | JSON encode/decode |
 | `std/jwt` | shared | HS256 JWT |
 | `std/list` | shared | `List`, `LinkedList`, concurrent variants |
+| `std/maps` | shared | map presence check, delete, sorted keys |
 | `std/math` | shared | math functions, constants |
 | `std/oauth2` | backend | OAuth 2.0 auth-code + PKCE client |
 | `std/oauth2/presets` | backend | Discord/Google/GitHub/Microsoft providers |
@@ -2180,7 +2270,7 @@ public_prefix = "PUBLIC_"
 | `std/sync` | shared | `Mutex`, `RWMutex`, `WaitGroup`, `Once` |
 | `std/testing` | shared | test harness helpers, mocks |
 | `std/time` | shared | `Instant`, `Duration`, `Zone`, `Date`, `DateTime` |
-| `std/uuid` | shared | UUID v4 |
+| `std/uuid` | shared | UUID v4 and v7 |
 | `std/zip` | backend | in-memory ZIP |
 
 ### Globals (no import) - `std/__globals__`, shared
@@ -2213,7 +2303,9 @@ public_prefix = "PUBLIC_"
 | Signature | Purpose |
 | --- | --- |
 | `func v4(): string` | random v4 UUID (secure RNG) |
-| `func isValid(s: string): bool` | canonical v1-v5 UUID check |
+| `func v7(): string` | time-ordered v7 UUID: 48-bit Unix millisecond timestamp plus random bits (secure RNG). Sorts by creation time and matches PostgreSQL 18 `uuidv7()`. No monotonic counter within one millisecond. |
+| `func isValid(s: string): bool` | canonical UUID check: version digit 1 to 8 and RFC 9562 variant (`8`, `9`, `a`, `b`). Same rule on both sides; the nil UUID is rejected. |
+| `func version(s: string): int` | version digit 1 to 8, or `0` when `s` is not a valid UUID |
 
 ### std/json - shared
 
@@ -2222,6 +2314,7 @@ public_prefix = "PUBLIC_"
 | `func encode(value: any): string` | compact JSON; `""` on unencodable value |
 | `func encodePretty(value: any): string` | JSON indented 2 spaces |
 | `func decode(s: string): any` | parse; `none` on malformed input; result supports `v["key"]` indexing |
+| `func decodeInto(s: string, target: any): bool` | typed parse: fills `target` (an instance the caller created, e.g. `new Sheet()`) from a JSON object. Members missing from the JSON keep their current value, unknown members are ignored. Nested Sova types, slices, maps and options come back as their declared types with methods on both sides. `false` on malformed input or when `s` is not an object. |
 | `func isValid(s: string): bool` | syntax check |
 
 NOTE: stdlib overview doc says `parse`/`stringify`; actual names are `encode`/`decode`.
@@ -2233,6 +2326,18 @@ NOTE: stdlib overview doc says `parse`/`stringify`; actual names are `encode`/`d
 | `func signHS256(payloadJson: string, secret: string): string` | FE-async | sign, returns `header.payload.signature` |
 | `func verifyHS256(token: string, secret: string): bool` | FE-async | verify HS256 signature |
 | `func decode(token: string): string` | FE-async | payload JSON without verification |
+
+### std/maps - shared
+
+Maps are passed as `any`, so every `map<K, V>` is accepted without a copy.
+
+| Signature | Purpose |
+| --- | --- |
+| `func has(m: any, key: any): bool` | true if `m` holds an entry for `key`, also when the stored value is a zero value |
+| `func remove(m: any, key: any): bool` | deletes the entry in place; true if an entry was deleted |
+| `func sortedKeys(m: any): []string` | keys of a `map<string, V>` sorted by Unicode code point order, identical on both sides; `[]` for anything else |
+
+RULE: `for k, v in m` visits entries in an unspecified order that differs between the sides (Go randomizes, JS uses insertion order). Shared code whose result depends on the order must loop over `maps.sortedKeys(m)` instead.
 
 ### std/strings - shared
 
@@ -2247,6 +2352,7 @@ NOTE: stdlib overview doc says `parse`/`stringify`; actual names are `encode`/`d
 | `func replace(s: string, old: string, repl: string): string` | replace all |
 | `func split(s: string, sep: string): []string` | split (empty sep -> single chars) |
 | `func join(parts: []string, sep: string): string` | join |
+| `func compare(a: string, b: string): int` | `-1`, `0` or `1` by Unicode code point order, identical on both sides. The way to sort strings: `streams.of(xs).sortedBy(func(a: string, b: string): bool { return strings.compare(a, b) < 0 })` |
 
 ### std/errors - shared
 
@@ -2600,6 +2706,9 @@ Interceptors for the wire client runtime. `type WireContext { raw: any }`.
 | `func onBeforeCall(handler: func(WireContext)): func()` | hook before every wire request; returns unregister |
 | `func onUnauthorized(handler: func(WireContext): bool): func()` | on HTTP 401; return true to retry |
 | `func onServerVar(name: string, callback: func(any))` | server-pushed updates of `@reactive wire let` vars |
+| `func onConnect(handler: func(bool)): func()` | WS connection opened; argument is true on a reconnect |
+| `func onDisconnect(handler: func()): func()` | open WS connection closed |
+| `func isConnected(): bool` | WS connection is open right now |
 | `func fnName(ctx: WireContext): string` | original Sova function name |
 | `func method(ctx: WireContext): string` | HTTP verb |
 | `func url(ctx: WireContext): string` | request URL |
@@ -2935,7 +3044,7 @@ Two structs decode the same file: the CLI build manifest and the pkgmgr manifest
 | `[dependencies]` | map name -> DepSpec | {} | Runtime deps |
 | `[dev-dependencies]` | map name -> DepSpec | {} | Resolved only with `install --include-dev` / `add --dev` |
 | `[overrides]` | map name -> DepSpec | {} | Replaces the spec for `name` anywhere in the graph (root manifest) |
-| `[npm-dependencies]` | map alias -> NpmSpec | {} | npm packages with auto-generated Sova bindings |
+| `[npm-dependencies]` | map alias -> NpmSpec | {} | npm packages, with auto-generated Sova bindings unless `bindings = false` |
 | `[workspace].members` | []string (globs) | [] | Member dirs. A root with members is a workspace root. |
 | `[workspace].default-members` | []string | [] | Parsed, unused |
 | `[workspace].dependencies` | map name -> DepSpec | {} | Shared specs referenced by `{ workspace = true }` |
@@ -2956,7 +3065,7 @@ field     = version: string   (* SemVer constraint, Masterminds/semver v3 *)
 
 Source kind precedence: `workspace` > `path` > `git` > index (bare version).
 
-NpmSpec is either a string `"<version>"` or `{ version, package = "<real npm name, default alias>", default = bool }`.
+NpmSpec is either a string `"<version>"` or `{ version, package = "<real npm name, default alias>", default = bool, bindings = bool }`.
 
 RULE: a git dep with no ref resolves the `HEAD` branch. A `version` range on a git or index dep is matched against the repo's SemVer-shaped git tags (optional `v` prefix). The highest satisfying tag wins.
 
@@ -3093,9 +3202,9 @@ Entry content: `git = "<url>"` (required), `description = "..."`. When several i
 
 ### npm dependencies
 
-On `sova build`, `sova dev` and `sova run`, `[npm-dependencies]` from the root and its path deps are collected. The build then:
+On `sova build`, `sova dev`, `sova run` and `sova test`, `[npm-dependencies]` from the root and its path deps are collected. The build then:
 1. Writes a synthetic `package.json` in `.sova/npm` and runs `npm install`.
-2. Generates Sova bindings for direct deps with ts2sova into `.sova/npm/bindings/<alias>/`.
+2. Generates Sova bindings for direct deps with ts2sova into `.sova/npm/bindings/<alias>/`, except for deps with `bindings = false`.
 3. Adds those bindings as sources under `.sova-npm/<alias>/`.
 
 The whole step is cached by `.cache-key`, and esbuild resolves imports from `.sova/npm/node_modules`.
@@ -3110,7 +3219,7 @@ All commands below are top-level (`sova <cmd>`). `[file|dir]` overrides `[projec
 | `check` | `[file]` (file or dir) | - | Runs the check pipeline (no emit), prints diagnostics |
 | `compile` | `[file]` | `-o/--out` (`.output`), `-n/--name` (`output`) | Full pipeline. Emits Go+JS to the out dir, always with debug info. No bundling, no go build. |
 | `build` | `[file\|dir]` | `--dist` (`dist`), `--name` (`[build].output_name` = `output`), `--target os/arch[,..]` (host), `--strip` (true), `--with-debug-info` (false; sets strip false unless given) | Prod mode: codegen steps, npm deps, compile, stage `@embed`/`@asset`, esbuild bundle (minify) to `.output/assets`, HTML shell, `CGO_ENABLED=0 go build -trimpath` into `dist/<name>` (or `<name>-<os>-<arch>` for non-host or multi-target; `.exe` on Windows) |
-| `run` | `[file\|dir]` | `--port` (5173), `--host`, `--strict-port` | Compile once (non-prod), then `go run .` in `.output` with `WIRE_PORT/WIRE_HOST/SOVA_WEB_DIR`. No watch. |
+| `run` | `[file\|dir]` | `--port` (5173), `--host`, `--strict-port` | Compile once (non-prod), then `go run .` in `.output` with `SOVA_DEV=1`, `WIRE_PORT/WIRE_HOST/SOVA_WEB_DIR` and `SOVA_DEV_BUNDLE`. Serves the frontend. No watch, no live reload (`SOVA_RELOAD_SIGFILE` is not set). |
 | `dev` | `[file\|dir]` | `--port` (5173), `--host`, `--strict-port` | Watch `.sova`/`.toml` (+ embed sources), 80ms debounce, recompile, restart backend, browser reload via sigfile (`SOVA_DEV=1`, `SOVA_RELOAD_SIGFILE`) |
 | `test` | `[file\|dir]` | see Testing | Run tests |
 | `fmt` | `[paths...]` | `-w/--write` (true), `-l/--list`, `-d/--diff` | No paths: stdin to stdout. Paths: files or dirs of `.sova`. |
@@ -3146,8 +3255,9 @@ Environment variables read by the CLI and runtime:
 | `WIRE_PORT`, `WIRE_HOST` | backend binary | Listen address (default `[wire].port`/`[wire].host`) |
 | `WIRE_SESSION_SECRET` | backend binary | HMAC secret |
 | `WIRE_SESSION_GRACE` | backend binary | Grace seconds |
-| `SOVA_WEB_DIR` | dev backend | Static web dir |
-| `SOVA_DEV`, `SOVA_DEV_ORIGIN`, `SOVA_RELOAD_SIGFILE` | dev backend | Dev mode wiring (set by `sova dev`) |
+| `SOVA_WEB_DIR` | dev backend | Static web dir, absolute (set by `sova dev` and `sova run`) |
+| `SOVA_DEV_BUNDLE` | dev backend | Absolute path of the frontend bundle `.output/<output_name>.js` served as `/__sova/runtime.js` (set by `sova dev` and `sova run`). Without it the backend looks for `output.js`. |
+| `SOVA_DEV`, `SOVA_DEV_ORIGIN`, `SOVA_RELOAD_SIGFILE` | dev backend | Dev mode wiring. `sova dev` sets all three. `sova run` sets only `SOVA_DEV`. The live reload script is injected only when `SOVA_RELOAD_SIGFILE` is set. |
 
 NOTE: documented but nonexistent:
 - `sova new` (use `init`), `sova clean`.
@@ -3167,6 +3277,7 @@ NOTE: `build --name` help says the default is `sova-app`. Because `output_name` 
 - RULE: a test file is any `.sova` file whose header side is `on test` (for example `package app/tests on test`). The `.test.sova` suffix is convention only.
 - RULE: in non-test builds, `on test` files are parsed and type-checked but never emitted. In test mode (`sova test`) they are emitted into both the Go and the JS output, alongside shared code.
 - RULE: test files live in a normal package and can use that package's symbols, including `_private` ones.
+- RULE: `sova test` runs the tests of the project it is started in. The `on test` files of its dependencies (path, git, index and workspace members) are not loaded, so a consumer never runs or compiles a library's tests.
 - RULE: the `test_discovery` pass collects tests only from the file top level and nested `group` bodies.
 
 ### Syntax (from Sova.g4)
