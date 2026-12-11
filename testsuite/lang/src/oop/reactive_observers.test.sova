@@ -1,0 +1,82 @@
+package langsuite/oop on test
+
+type Gauge {
+    @reactive level: int = 0
+}
+
+type Tally {
+    first: int = 0
+    second: int = 0
+    third: int = 0
+}
+
+test "observers keep working after an earlier one unsubscribes" {
+    let gauge = new Gauge()
+    let tally = new Tally()
+    let stopFirst = gauge.observeLevel(func(old: int, next: int) {
+        tally.first = tally.first + 1
+    })
+    let stopSecond = gauge.observeLevel(func(old: int, next: int) {
+        tally.second = tally.second + 1
+    })
+    gauge.level = 1
+    stopFirst()
+    stopFirst = gauge.observeLevel(func(old: int, next: int) {
+        tally.first = tally.first + 1
+    })
+    stopSecond()
+    stopSecond = gauge.observeLevel(func(old: int, next: int) {
+        tally.second = tally.second + 1
+    })
+    gauge.level = 2
+    assert tally.first == 2
+    assert tally.second == 2
+    stopFirst()
+    stopSecond()
+    gauge.level = 3
+    assert tally.first == 2
+    assert tally.second == 2
+}
+
+test "unsubscribing twice removes one observer only" {
+    let gauge = new Gauge()
+    let tally = new Tally()
+    let stopFirst = gauge.observeLevel(func(old: int, next: int) {
+        tally.first = tally.first + 1
+    })
+    let stopSecond = gauge.observeLevel(func(old: int, next: int) {
+        tally.second = tally.second + 1
+    })
+    let stopThird = gauge.observeLevel(func(old: int, next: int) {
+        tally.third = tally.third + 1
+    })
+    stopFirst()
+    stopFirst()
+    gauge.level = 1
+    assert tally.first == 0
+    assert tally.second == 1
+    assert tally.third == 1
+    stopThird()
+    gauge.level = 2
+    assert tally.second == 2
+    assert tally.third == 1
+    stopSecond()
+}
+
+test "an observer that unsubscribes while being notified does not hide the next one" {
+    let gauge = new Gauge()
+    let tally = new Tally()
+    let stopFirst = func() {}
+    stopFirst = gauge.observeLevel(func(old: int, next: int) {
+        tally.first = tally.first + 1
+        stopFirst()
+    })
+    let stopSecond = gauge.observeLevel(func(old: int, next: int) {
+        tally.second = tally.second + 1
+    })
+    gauge.level = 1
+    gauge.level = 2
+    assert tally.first == 1
+    assert tally.second == 2
+    stopSecond()
+}

@@ -29,17 +29,23 @@ function __sovaMakeReactiveWireCell(name) {
       var __old = this._value;
       if (__old === v) { return; }
       this._value = v;
-      for (var __i = 0; __i < this.__obsValue.length; __i++) {
-        try { this.__obsValue[__i](__old, v); } catch (_) {}
+      var __obs = this.__obsValue;
+      for (var __i = 0; __i < __obs.length; __i++) {
+        try { __obs[__i](__old, v); } catch (_) {}
       }
     },
     observeValue: function (fn) {
-      var __idx = this.__obsValue.length;
-      this.__obsValue.push(fn);
-      var __obs = this.__obsValue;
+      var __cell = this;
+      var __active = true;
+      __cell.__obsValue = __cell.__obsValue.concat([fn]);
       return function () {
-        if (__idx >= __obs.length) { return null; }
-        __obs.splice(__idx, 1);
+        if (!__active) { return null; }
+        __active = false;
+        var __at = __cell.__obsValue.indexOf(fn);
+        if (__at < 0) { return null; }
+        var __next = __cell.__obsValue.slice();
+        __next.splice(__at, 1);
+        __cell.__obsValue = __next;
         return null;
       };
     },
