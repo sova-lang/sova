@@ -176,7 +176,53 @@ func onServerVar(name: string, callback: func(any)) {
     __installOnServerVar(name, callback)
 }
 
+/// onConnect registers a handler that runs every time the push
+/// connection to the backend opens. The argument is `false` for the first
+/// connection of the page and `true` for every later one, so a handler can
+/// tell a reconnect from the initial connect. After a reconnect the backend
+/// may hold a new session without rooms (for example after a restart or
+/// after the session grace period ran out): rejoin rooms and reload state
+/// in this handler.
+///
+/// Handlers run in registration order. A handler registered while the
+/// connection is already open does not run for that connection: check
+/// `isConnected()` for the current state. Without a push connection in the
+/// build (no frontend wire, no reactive wire var) the handler never runs.
+///
+/// @param handler runs on every open; receives true on a reconnect
+/// @returns a callable that unregisters the handler when invoked
+func onConnect(handler: func(bool)): func() {
+    return __installOnSocket("open", handler)
+}
+
+/// onDisconnect registers a handler that runs when an open push connection
+/// to the backend closes. The runtime reconnects on its own with backoff;
+/// use this handler to show an offline state. It does not run for a
+/// connection attempt that never opened.
+///
+/// @param handler runs when the open connection closes
+/// @returns a callable that unregisters the handler when invoked
+func onDisconnect(handler: func()): func() {
+    return __installOnSocket("close", handler)
+}
+
+/// isConnected reports whether the push connection to the backend is open
+/// right now.
+///
+/// @returns true while the connection is open
+func isConnected(): bool {
+    return __socketConnected()
+}
+
 extern {
+    func __installOnSocket(kind: string, handler: any): func() = {
+        frontend: "(kind, fn) => (typeof __sovaOnSocket === 'function') ? __sovaOnSocket(kind, fn) : (() => null)"
+    }
+
+    func __socketConnected(): bool = {
+        frontend: "() => (typeof __sovaSocketConnected === 'function') ? __sovaSocketConnected() : false"
+    }
+
     func __installBeforeCall(handler: any): func() = {
         frontend: "(fn) => globalThis.__sovaAddBeforeCall((raw) => fn({ raw: raw }))"
     }

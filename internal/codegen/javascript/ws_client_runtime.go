@@ -8,6 +8,26 @@ var __sova_ws_var_listeners = {};
 var __sova_ws_pending = {};
 var __sova_ws_reconnect_ms = 1000;
 var __sova_ws_call_seq = 0;
+var __sova_ws_is_open = false;
+var __sova_ws_open_count = 0;
+var __sova_ws_socket_listeners = { open: [], close: [] };
+function __sovaOnSocket(kind, fn) {
+  var list = __sova_ws_socket_listeners[kind];
+  if (!list || typeof fn !== 'function') { return function () { return null; }; }
+  list.push(fn);
+  return function () {
+    var idx = list.indexOf(fn);
+    if (idx >= 0) { list.splice(idx, 1); }
+    return null;
+  };
+}
+function __sovaSocketConnected() { return __sova_ws_is_open; }
+function __sovaFireSocket(kind, arg) {
+  var list = __sova_ws_socket_listeners[kind].slice();
+  for (var i = 0; i < list.length; i++) {
+    try { list[i](arg); } catch (_) {}
+  }
+}
 function __sovaRegisterWire(name, fn, paramDescs) {
   __sova_ws_wires[name] = fn;
   if (paramDescs) { __sova_ws_wire_param_descs[name] = paramDescs; }
@@ -125,7 +145,14 @@ function __sovaConnectWS() {
     var url = (typeof window !== 'undefined' && window.__sovaWSOverrideURL) ? window.__sovaWSOverrideURL : (proto + '//' + host + '/__sova/ws');
     var sock = new WebSocket(url);
     __sova_ws = sock;
-    sock.onopen = function () { __sova_ws_reconnect_ms = 1000; };
+    var opened = false;
+    sock.onopen = function () {
+      __sova_ws_reconnect_ms = 1000;
+      opened = true;
+      __sova_ws_is_open = true;
+      __sova_ws_open_count += 1;
+      __sovaFireSocket('open', __sova_ws_open_count > 1);
+    };
     sock.onmessage = function (ev) {
       var env;
       try { env = JSON.parse(ev.data); } catch (_) { return; }
@@ -133,6 +160,11 @@ function __sovaConnectWS() {
     };
     sock.onclose = function () {
       __sova_ws = null;
+      if (opened) {
+        opened = false;
+        __sova_ws_is_open = false;
+        __sovaFireSocket('close');
+      }
       setTimeout(__sovaConnectWS, __sova_ws_reconnect_ms);
       __sova_ws_reconnect_ms = Math.min(__sova_ws_reconnect_ms * 2, 30000);
     };
