@@ -93,7 +93,12 @@ func (e *CodeEmitter) buildExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext
 			return e.buildExpr(ctx, pkg, f, x.Expr).Dot("charCodeAt").Call(e.buildExpr(ctx, pkg, f, x.Index))
 		}
 
-		return e.buildExpr(ctx, pkg, f, x.Expr).Index(e.buildExpr(ctx, pkg, f, x.Index))
+		access := e.buildExpr(ctx, pkg, f, x.Expr).Index(e.buildExpr(ctx, pkg, f, x.Index))
+		if container, ok := ctx.Types.GetByID(x.Expr.GetType()); ok && container.Kind == ir.TK_Map {
+			return jsMapRead(ctx, access, container.ValueType)
+		}
+
+		return access
 	case *ir.SliceRangeExpr:
 		return e.buildSliceRangeExpr(ctx, pkg, f, x)
 	case *ir.FieldAccessExpr:
@@ -241,6 +246,36 @@ func jsElementType(ctx *codegen.EmitContext, container ir.TypID) ir.TypID {
 
 func jsTruncatedDivision(left, right *jsgen.Statement) *jsgen.Statement {
 	return jsgen.Id("Math").Dot("trunc").Call(left.Op("/").Add(right.Parens()))
+}
+
+func jsZeroValue(ctx *codegen.EmitContext, typ ir.TypID) *jsgen.Statement {
+	t, ok := ctx.Types.GetByID(typ)
+	if !ok {
+		return jsgen.Null()
+	}
+
+	switch t.Kind {
+	case ir.TK_PrimitiveInt, ir.TK_PrimitiveFloat, ir.TK_PrimitiveByte:
+		return jsgen.Lit(0)
+	case ir.TK_PrimitiveBool:
+		return jsgen.Lit(false)
+	case ir.TK_PrimitiveString:
+		return jsgen.Lit("")
+	case ir.TK_Slice:
+		return jsgen.Raw("[]")
+	case ir.TK_Map:
+		return jsgen.Raw("{}")
+	case ir.TK_Enum:
+		if t.Enum.IsNumeric {
+			return jsgen.Lit(0)
+		}
+	}
+
+	return jsgen.Null()
+}
+
+func jsMapRead(ctx *codegen.EmitContext, access *jsgen.Statement, valueType ir.TypID) *jsgen.Statement {
+	return jsgen.Binary(access, "??", jsZeroValue(ctx, valueType)).Parens()
 }
 
 func jsCompoundAssignment(ctx *codegen.EmitContext, op ir.Op, targetType ir.TypID, buildTarget func() *jsgen.Statement, value *jsgen.Statement) *jsgen.Statement {
@@ -431,6 +466,9 @@ func (e *CodeEmitter) buildFieldAccessExpr(ctx *codegen.EmitContext, pkg *ir.Pac
 				if !found {
 					base = base.Dot(field.Name)
 				}
+			} else if ok && ty.Kind == ir.TK_Map {
+				base = jsMapRead(ctx, base.Dot(field.Name), ty.ValueType)
+				curType = ty.ValueType
 			} else {
 				base = base.Dot(field.Name)
 			}

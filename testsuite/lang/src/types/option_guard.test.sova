@@ -35,3 +35,41 @@ test "option guard keeps false" {
     assert boolOr(no, true) == false
     assert boolOr(none, true) == true
 }
+
+func doubledOrNone(o: option<int>): option<int> {
+    guard o return -1
+    return o * 2
+}
+
+func describeMissing(o: option<string>): option<error> {
+    guard o return error("value is missing")
+    return none
+}
+
+func firstCharOrError(o: option<string>): (string, option<error>) {
+    guard o return "", error("value is missing")
+    return o, none
+}
+
+test "guard return wraps a plain value into the option return type" {
+    let present: option<int> = 21
+    assert (doubledOrNone(present) ?? 0) == 42
+    assert (doubledOrNone(none) ?? 0) == -1
+}
+
+test "guard return wraps an error into option<error>" {
+    let present: option<string> = "x"
+    assert describeMissing(present) == none
+    let failure = describeMissing(none)
+    assert failure != none
+}
+
+test "guard return fills an option slot of a tuple" {
+    let value, failure = firstCharOrError(none)
+    assert value == ""
+    assert failure != none
+    let present: option<string> = "x"
+    let kept, nothing = firstCharOrError(present)
+    assert kept == "x"
+    assert nothing == none
+}

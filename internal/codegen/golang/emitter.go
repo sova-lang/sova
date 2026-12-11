@@ -738,28 +738,7 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 			if len(s.Results) == 0 {
 				return jen.Return()
 			} else if len(s.Results) == 1 {
-				expr := e.buildExpr(ctx, pkg, f, s.Results[0])
-
-				if e.currentFunc != nil && e.currentFunc.ReturnType != nil {
-					returnType := e.currentFunc.ReturnType.Typ
-					resultType := s.Results[0].GetType()
-					if returnType != 0 && resultType != 0 {
-						returnTy, _ := ctx.Types.GetByID(returnType)
-						resultTy, _ := ctx.Types.GetByID(resultType)
-
-						if returnTy != nil && returnTy.Kind == ir.TK_Option &&
-							resultTy != nil && resultTy.Kind != ir.TK_Option && resultTy.Kind != ir.TK_PrimitiveNone {
-
-							tempVar := e.hk.NewTemp()
-							expr = jen.Func().Params().Op("*").Add(typeToGoWithContext(ctx, pkg, ctx.Types, returnTy.ElemType)).Block(
-								jen.Var().Id(tempVar).Add(typeToGoWithContext(ctx, pkg, ctx.Types, returnTy.ElemType)).Op("=").Add(expr),
-								jen.Return(jen.Op("&").Id(tempVar)),
-							).Call()
-						}
-					}
-				}
-
-				return jen.Return(expr)
+				return jen.Return(e.buildReturnValue(ctx, pkg, f, s.Results[0]))
 			} else {
 				var returnType *ir.Type
 				if e.currentFunc != nil && e.currentFunc.ReturnType != nil {
@@ -797,7 +776,7 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 				if len(s.Returns) == 0 {
 					g.Return()
 				} else if len(s.Returns) == 1 {
-					g.Return(e.buildExpr(ctx, pkg, f, s.Returns[0]))
+					g.Return(e.buildReturnValue(ctx, pkg, f, s.Returns[0]))
 				} else if returnType := e.currentReturnType(ctx); returnType != nil && returnType.Kind == ir.TK_Tuple {
 					g.Return(e.buildTupleValues(ctx, pkg, f, s.Returns, returnType.ID))
 				} else {
@@ -823,6 +802,8 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 
 				ifCode.Line().Add(
 					unwrapped,
+				).Line().Add(
+					jen.Id("_").Op("=").Id(newMangledName),
 				)
 
 				ctx.Names.ReplaceMangledName(vr.Ref.Sym, newMangledName)

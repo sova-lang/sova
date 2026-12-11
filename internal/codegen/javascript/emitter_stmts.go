@@ -155,7 +155,18 @@ func (e *CodeEmitter) buildIndexAssignment(ctx *codegen.EmitContext, pkg *ir.Pac
 	}
 
 	targetType := jsElementType(ctx, s.Receiver.GetType())
-	return jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, e.buildExpr(ctx, pkg, f, s.Value))
+	value := e.buildExpr(ctx, pkg, f, s.Value)
+	container, ok := ctx.Types.GetByID(s.Receiver.GetType())
+	if !ok || container.Kind != ir.TK_Map || s.Op == ir.OpAssign {
+		return jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, value)
+	}
+
+	current := jsMapRead(ctx, buildTarget(), container.ValueType)
+	if s.Op == ir.OpDivEq && jsIsIntegerType(ctx, targetType) {
+		return buildTarget().Op("=").Add(jsTruncatedDivision(current, value))
+	}
+
+	return buildTarget().Op("=").Add(current.Op(strings.TrimSuffix(string(s.Op), "=")).Add(value.Parens()))
 }
 
 func (e *CodeEmitter) emitVarDecl(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.VarDeclStmt, topLevel bool) {

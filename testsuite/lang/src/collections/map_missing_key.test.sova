@@ -1,0 +1,67 @@
+package langsuite/collections on test
+
+enum MissingKeyLevel {
+    low,
+    high
+}
+
+test "a missing map key reads as the zero value of a number" {
+    let ints: map<string, int> = {}
+    let floats: map<string, float> = {}
+    assert ints["missing"] == 0
+    assert ints["missing"] + 2 == 2
+    assert floats["missing"] == 0.0
+    assert floats["missing"] + 1.5 == 1.5
+}
+
+test "a missing map key reads as an empty string or false" {
+    let texts: map<string, string> = {}
+    let flags: map<string, bool> = {}
+    assert texts["missing"] == ""
+    assert texts["missing"] + "x" == "x"
+    assert len(texts["missing"]) == 0
+    assert !flags["missing"]
+}
+
+test "a missing map key reads as an empty slice" {
+    let lists: map<string, []int> = {}
+    assert len(lists["missing"]) == 0
+    let grown = lists["missing"] + [1]
+    assert len(grown) == 1
+}
+
+test "member sugar on a map reads the zero value too" {
+    let ints: map<string, int> = {"present": 5}
+    assert ints.present == 5
+    assert ints.absent == 0
+}
+
+test "compound assignment starts from the zero value" {
+    let counts: map<string, int> = {}
+    counts["a"] += 2
+    counts["a"] += 3
+    counts["b"] -= 1
+    counts["c"] *= 4
+    assert counts["a"] == 5
+    assert counts["b"] == -1
+    assert counts["c"] == 0
+    let texts: map<string, string> = {}
+    texts["k"] += "x"
+    texts["k"] += "y"
+    assert texts["k"] == "xy"
+}
+
+test "a missing key in a map of optional values is none" {
+    let maybe: map<string, option<int>> = {}
+    assert maybe["missing"] == none
+    assert (maybe["missing"] ?? 9) == 9
+}
+
+test "a stored value still wins over the zero value" {
+    let ints: map<string, int> = {"a": 0, "b": -3}
+    let flags: map<string, bool> = {"yes": true, "no": false}
+    assert ints["a"] == 0
+    assert ints["b"] == -3
+    assert flags["yes"]
+    assert !flags["no"]
+}
