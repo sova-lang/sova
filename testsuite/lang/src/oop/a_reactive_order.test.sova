@@ -1,0 +1,15 @@
+package langsuite/oop on test
+
+test "reactive methods of a type declared in a later file resolve" {
+    let meter = new LateMeter()
+    let seen = new LateReadings()
+    let stop = meter.observeLevel(func(old: int, next: int) {
+        seen.total = seen.total + next
+    })
+    meter.setLevel(4)
+    meter.level = 6
+    stop()
+    meter.level = 9
+    assert seen.total == 10
+    assert meter.level == 9
+}

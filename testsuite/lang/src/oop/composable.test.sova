@@ -1,0 +1,53 @@
+package langsuite/oop on test
+
+type Divider with Composable {
+}
+
+type Stack with Composable {
+    gap: int = 0
+}
+
+func buildLateMarker(): LateMarker {
+    return LateMarker()
+}
+
+func buildLatePanel(): LatePanel {
+    return LatePanel(title: "late") {
+        "body"
+    }
+}
+
+type LateMarker with Composable {
+}
+
+type LatePanel with Composable {
+    title: string = ""
+}
+
+test "field-less composable is callable without new" {
+    let divider = Divider()
+    assert len(divider.children) == 0
+}
+
+test "field-less composable takes a body" {
+    let divider = Divider() {
+        "inside"
+    }
+    assert len(divider.children) == 1
+}
+
+test "field-less composables nest as children" {
+    let stack = Stack(gap: 2) {
+        Divider()
+        Divider() { "inside" }
+    }
+    assert stack.gap == 2
+    assert len(stack.children) == 2
+}
+
+test "composable declared after its use resolves" {
+    assert len(buildLateMarker().children) == 0
+    let panel = buildLatePanel()
+    assert panel.title == "late"
+    assert len(panel.children) == 1
+}

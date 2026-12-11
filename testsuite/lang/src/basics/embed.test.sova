@@ -1,0 +1,18 @@
+package langsuite/basics on test
+
+@embed("./embed_fixture/a.txt")
+const EmbeddedFile: string = ""
+
+@embed("./embed_fixture")
+const EmbeddedDirectory: map<string, string> = {}
+
+test "embed bakes one text file into a string" {
+    assert EmbeddedFile == "first file\n"
+}
+
+test "embed bakes a directory into a map keyed by relative path" {
+    assert len(EmbeddedDirectory) == 3
+    assert EmbeddedDirectory["a.txt"] == "first file\n"
+    assert EmbeddedDirectory["b.txt"] == "second \"quoted\" file with ${braces} and `ticks`\n"
+    assert EmbeddedDirectory["nested/c.txt"] == "nested file"
+}

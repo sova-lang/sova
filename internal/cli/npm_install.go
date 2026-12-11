@@ -25,15 +25,11 @@ func materializeNPMDeps(projectRoot string) (*NPMResult, error) {
 		return nil, nil
 	}
 
-	directDeps := map[string]pkgmgr.NPMDepSpec{}
-
-	for k, v := range m.NPM {
-		directDeps[k] = v
-	}
+	directDeps := boundNPMDeps(m.NPM)
 
 	allDeps := map[string]pkgmgr.NPMDepSpec{}
 
-	for k, v := range directDeps {
+	for k, v := range m.NPM {
 		allDeps[k] = v
 	}
 
@@ -62,8 +58,8 @@ func materializeNPMDeps(projectRoot string) (*NPMResult, error) {
 
 	if !upToDate {
 		direct := len(directDeps)
-		transitive := len(allDeps) - direct
-		fmt.Printf("-> installing %d npm package(s) into %s (%d direct, %d transitive)\n", len(m.NPM), relPath(projectRoot, cacheDir), direct, transitive)
+		installOnly := len(allDeps) - direct
+		fmt.Printf("-> installing %d npm package(s) into %s (%d with generated bindings, %d install-only)\n", len(m.NPM), relPath(projectRoot, cacheDir), direct, installOnly)
 		if err := writeSyntheticPackageJSON(cacheDir, m.NPM); err != nil {
 			return nil, err
 		}
@@ -73,6 +69,10 @@ func materializeNPMDeps(projectRoot string) (*NPMResult, error) {
 		}
 
 		installTypesFallbacks(cacheDir, m.NPM)
+		if err := removeStaleBindings(bindingsRoot, directDeps); err != nil {
+			return nil, err
+		}
+
 		if direct > 0 {
 			fmt.Println("-> generating Sova bindings via ts2sova-generator (direct deps only)")
 			if err := runTs2SovaForAll(cacheDir, bindingsRoot, directDeps); err != nil {
@@ -91,6 +91,41 @@ func materializeNPMDeps(projectRoot string) (*NPMResult, error) {
 		BindingsRoot:    bindingsRoot,
 		NodeModulesPath: nodeModules,
 	}, nil
+}
+
+func boundNPMDeps(deps map[string]pkgmgr.NPMDepSpec) map[string]pkgmgr.NPMDepSpec {
+	bound := map[string]pkgmgr.NPMDepSpec{}
+
+	for alias, dep := range deps {
+		if dep.GeneratesBindings() {
+			bound[alias] = dep
+		}
+	}
+
+	return bound
+}
+
+func removeStaleBindings(bindingsRoot string, bound map[string]pkgmgr.NPMDepSpec) error {
+	entries, err := os.ReadDir(bindingsRoot)
+	if err != nil {
+		return nil
+	}
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		if _, keep := bound[entry.Name()]; keep {
+			continue
+		}
+
+		if err := os.RemoveAll(filepath.Join(bindingsRoot, entry.Name())); err != nil {
+			return fmt.Errorf("npm: remove stale bindings for %s: %w", entry.Name(), err)
+		}
+	}
+
+	return nil
 }
 
 func mustAbs(p string) string {
@@ -177,6 +212,10 @@ func computeNPMCacheKey(deps map[string]pkgmgr.NPMDepSpec) string {
 		fmt.Fprintf(h, "%s|%s|%s|", name, d.Version, d.Package)
 		if d.Default != nil {
 			fmt.Fprintf(h, "%v|", *d.Default)
+		}
+
+		if !d.GeneratesBindings() {
+			fmt.Fprint(h, "handwritten|")
 		}
 	}
 

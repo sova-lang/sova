@@ -375,7 +375,7 @@ func makePackageLoader(root string) compiler.PackageLoader {
 	var pkgIndex map[string][]string
 	return func(c *compiler.CompilerContext, pkgPath string) error {
 		if dir, ok := resolveDepPath(root, pkgPath); ok {
-			return loadFromDir(c, root, dir)
+			return loadDependencyFromDir(c, root, dir)
 		}
 
 		dir := filepath.Join(root, filepath.FromSlash(pkgPath))
@@ -516,12 +516,55 @@ func extractPackageDecl(content string) string {
 	return content[start:j]
 }
 
+func declaresTestSide(content string) bool {
+	pkg := extractPackageDecl(content)
+	if pkg == "" {
+		return false
+	}
+
+	rest := content[strings.Index(content, pkg)+len(pkg):]
+	if end := strings.IndexAny(rest, "\r\n"); end >= 0 {
+		rest = rest[:end]
+	}
+
+	fields := strings.Fields(rest)
+	return len(fields) >= 2 && fields[0] == "on" && fields[1] == "test"
+}
+
 func loadFromDir(c *compiler.CompilerContext, root, dir string) error {
 	files, err := crawlSova(dir)
 	if err != nil {
 		return err
 	}
 
+	addSources(c, root, dir, files)
+	return nil
+}
+
+func loadDependencyFromDir(c *compiler.CompilerContext, root, dir string) error {
+	files, err := crawlSova(dir)
+	if err != nil {
+		return err
+	}
+
+	addSources(c, root, dir, withoutTestFiles(files))
+	return nil
+}
+
+func withoutTestFiles(files []sourceFile) []sourceFile {
+	kept := make([]sourceFile, 0, len(files))
+	for _, src := range files {
+		if declaresTestSide(src.Content) {
+			continue
+		}
+
+		kept = append(kept, src)
+	}
+
+	return kept
+}
+
+func addSources(c *compiler.CompilerContext, root, dir string, files []sourceFile) {
 	for _, src := range files {
 		rel, rerr := filepath.Rel(root, filepath.Join(dir, src.RelPath))
 		if rerr != nil {
@@ -530,8 +573,6 @@ func loadFromDir(c *compiler.CompilerContext, root, dir string) error {
 
 		c.AddSource(rel, src.Content)
 	}
-
-	return nil
 }
 
 func resolveDepPath(sourceRoot, pkgPath string) (string, bool) {

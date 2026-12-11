@@ -2,8 +2,15 @@ package passes
 
 import "sova/internal/ir"
 
+type usingImport struct {
+	pkg   *ir.PackageContext
+	all   bool
+	names []string
+}
+
 type PassResolveTypeRefs struct {
 	imports         map[string]*ir.PackageContext
+	usingImports    []usingImport
 	allPkgs         []*ir.PackageContext
 	currentPkgPath  string
 	genericParamMap map[string]ir.TypID
@@ -57,10 +64,12 @@ func (p *PassResolveTypeRefs) Run(pc *PassContext) error {
 
 	for _, f := range pc.Pkg.Files {
 		p.imports = buildImportAliasMap(f.Hir, pc.Pkgs)
+		p.usingImports = buildUsingImports(f.Hir, pc.Pkgs)
 		p.resolveStmts(tt, f.Hir.Statements)
 	}
 
 	p.imports = nil
+	p.usingImports = nil
 	p.currentPkgPath = ""
 	return nil
 }
@@ -107,6 +116,56 @@ func buildImportAliasMap(f *ir.File, all []*ir.PackageContext) map[string]*ir.Pa
 	}
 
 	return out
+}
+
+func buildUsingImports(f *ir.File, all []*ir.PackageContext) []usingImport {
+	var out []usingImport
+
+	if f == nil {
+		return out
+	}
+
+	for _, st := range f.Statements {
+		imp, ok := st.(*ir.ImportStmt)
+		if !ok || (!imp.UsingAll && len(imp.UsingList) == 0) {
+			continue
+		}
+
+		key := imp.Path.String()
+		for _, pkg := range all {
+			if pkg.Path.String() == key {
+				out = append(out, usingImport{pkg: pkg, all: imp.UsingAll, names: imp.UsingList})
+				break
+			}
+		}
+	}
+
+	return out
+}
+
+func (p *PassResolveTypeRefs) resolveViaUsing(tt *ir.TypeTable, tr *ir.TypeRef) ir.TypID {
+	if isPackagePrivateName(tr.CustomName) {
+		return 0
+	}
+
+	for _, using := range p.usingImports {
+		if !using.all && !containsString(using.names, tr.CustomName) {
+			continue
+		}
+
+		pkgPath := using.pkg.Path.String()
+		if id := p.resolveAlias(tt, pkgPath, tr.CustomName); id != 0 {
+			return id
+		}
+
+		for _, kind := range []string{"struct", "interface", "enum"} {
+			if id, ok := using.pkg.Types.GetByType(ir.TypeKey(kind + ":" + pkgPath + ":" + tr.CustomName)); ok {
+				return instantiateTypeRef(tt, id, tr)
+			}
+		}
+	}
+
+	return 0
 }
 
 func (p *PassResolveTypeRefs) resolveStmts(tt *ir.TypeTable, stmts []ir.Stmt) {
@@ -321,6 +380,12 @@ func (p *PassResolveTypeRefs) resolveStmts(tt *ir.TypeTable, stmts []ir.Stmt) {
 		case *ir.ExprStmt:
 			p.resolveExpr(tt, s.Expr)
 		case *ir.FieldAssignmentStmt:
+			p.resolveExpr(tt, s.Value)
+		case *ir.MultiAssignmentStmt:
+			p.resolveExpr(tt, s.Value)
+		case *ir.IndexAssignmentStmt:
+			p.resolveExpr(tt, s.Receiver)
+			p.resolveExpr(tt, s.Index)
 			p.resolveExpr(tt, s.Value)
 		case *ir.IfStmt:
 			p.resolveExpr(tt, s.Cond)
@@ -704,7 +769,15 @@ func (p *PassResolveTypeRefs) resolveTypeRef(tt *ir.TypeTable, tr *ir.TypeRef) i
 			if names, ok := p.mixinNames[lookupPkg]; ok && names[tr.CustomName] {
 				return tt.PrimAny()
 			}
+		}
 
+		if tr.CustomQualifier == "" {
+			if id := p.resolveViaUsing(tt, tr); id != 0 {
+				return id
+			}
+		}
+
+		if p.mixinNames != nil {
 			if tr.CustomQualifier == "" {
 				for _, pkgMixins := range p.mixinNames {
 					if pkgMixins[tr.CustomName] {

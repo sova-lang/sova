@@ -738,28 +738,7 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 			if len(s.Results) == 0 {
 				return jen.Return()
 			} else if len(s.Results) == 1 {
-				expr := e.buildExpr(ctx, pkg, f, s.Results[0])
-
-				if e.currentFunc != nil && e.currentFunc.ReturnType != nil {
-					returnType := e.currentFunc.ReturnType.Typ
-					resultType := s.Results[0].GetType()
-					if returnType != 0 && resultType != 0 {
-						returnTy, _ := ctx.Types.GetByID(returnType)
-						resultTy, _ := ctx.Types.GetByID(resultType)
-
-						if returnTy != nil && returnTy.Kind == ir.TK_Option &&
-							resultTy != nil && resultTy.Kind != ir.TK_Option && resultTy.Kind != ir.TK_PrimitiveNone {
-
-							tempVar := e.hk.NewTemp()
-							expr = jen.Func().Params().Op("*").Add(typeToGoWithContext(ctx, pkg, ctx.Types, returnTy.ElemType)).Block(
-								jen.Var().Id(tempVar).Add(typeToGoWithContext(ctx, pkg, ctx.Types, returnTy.ElemType)).Op("=").Add(expr),
-								jen.Return(jen.Op("&").Id(tempVar)),
-							).Call()
-						}
-					}
-				}
-
-				return jen.Return(expr)
+				return jen.Return(e.buildReturnValue(ctx, pkg, f, s.Results[0]))
 			} else {
 				var returnType *ir.Type
 				if e.currentFunc != nil && e.currentFunc.ReturnType != nil {
@@ -797,7 +776,7 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 				if len(s.Returns) == 0 {
 					g.Return()
 				} else if len(s.Returns) == 1 {
-					g.Return(e.buildExpr(ctx, pkg, f, s.Returns[0]))
+					g.Return(e.buildReturnValue(ctx, pkg, f, s.Returns[0]))
 				} else if returnType := e.currentReturnType(ctx); returnType != nil && returnType.Kind == ir.TK_Tuple {
 					g.Return(e.buildTupleValues(ctx, pkg, f, s.Returns, returnType.ID))
 				} else {
@@ -823,6 +802,8 @@ func (e *CodeEmitter) emitStmt(ctx *codegen.EmitContext, pkg *ir.PackageContext,
 
 				ifCode.Line().Add(
 					unwrapped,
+				).Line().Add(
+					jen.Id("_").Op("=").Id(newMangledName),
 				)
 
 				ctx.Names.ReplaceMangledName(vr.Ref.Sym, newMangledName)
@@ -5830,7 +5811,7 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 
 		structFields = append(structFields, fieldDecl)
 		if fieldHasReactiveAnnotation(field.Annotations) {
-			obsType := jen.Index().Func().Params(
+			obsType := jen.Index().Op("*").Func().Params(
 				typeToGoWithContext(ctx, pkg, ctx.Types, field.Type.Typ),
 				typeToGoWithContext(ctx, pkg, ctx.Types, field.Type.Typ),
 			)
@@ -5857,7 +5838,7 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 				g.Id("__old").Op(":=").Id("this").Dot(fieldName)
 				g.Id("this").Dot(fieldName).Op("=").Id("v")
 				g.For(jen.List(jen.Id("_"), jen.Id("__o")).Op(":=").Range().Id("this").Dot("__obs" + fieldName)).Block(
-					jen.Id("__o").Call(jen.Id("__old"), jen.Id("v")),
+					jen.Parens(jen.Op("*").Id("__o")).Call(jen.Id("__old"), jen.Id("v")),
 				)
 			})
 		})
@@ -5870,18 +5851,22 @@ func (e *CodeEmitter) emitTypeDeclStmt(ctx *codegen.EmitContext, pkg *ir.Package
 				typeToGoWithContext(ctx, pkg, ctx.Types, fldRef.Type.Typ),
 			)
 			obsField := "__obs" + fieldName
-			return jen.Func().Params(jen.Id("this").Op("*").Id(typeName)).Id(obsName).Params(jen.Id("__fn").Add(fnType)).Func().Params().Any().BlockFunc(func(g *jen.Group) {
-				g.Id("__idx").Op(":=").Qual("", "len").Call(jen.Id("this").Dot(obsField))
-				g.Id("this").Dot(obsField).Op("=").Append(jen.Id("this").Dot(obsField), jen.Id("__fn"))
-				g.Return(jen.Func().Params().Any().BlockFunc(func(rg *jen.Group) {
-					rg.If(jen.Id("__idx").Op(">=").Qual("", "len").Call(jen.Id("this").Dot(obsField))).Block(
-						jen.Return(jen.Nil()),
+			return jen.Func().Params(jen.Id("this").Op("*").Id(typeName)).Id(obsName).Params(jen.Id("__fn").Add(fnType)).Func().Params().BlockFunc(func(g *jen.Group) {
+				current := func() *jen.Statement { return jen.Id("this").Dot(obsField) }
+				g.Id("__entry").Op(":=").Op("&").Id("__fn")
+				g.Add(current()).Op("=").Append(
+					current().Index(jen.Empty(), jen.Len(current()), jen.Len(current())),
+					jen.Id("__entry"),
+				)
+				g.Return(jen.Func().Params().BlockFunc(func(rg *jen.Group) {
+					rg.For(jen.List(jen.Id("__at"), jen.Id("__o")).Op(":=").Range().Add(current())).Block(
+						jen.If(jen.Id("__o").Op("!=").Id("__entry")).Block(jen.Continue()),
+						jen.Id("__next").Op(":=").Make(jen.Index().Op("*").Add(fnType.Clone()), jen.Lit(0), jen.Len(current()).Op("-").Lit(1)),
+						jen.Id("__next").Op("=").Append(jen.Id("__next"), current().Index(jen.Empty(), jen.Id("__at")).Op("...")),
+						jen.Id("__next").Op("=").Append(jen.Id("__next"), current().Index(jen.Id("__at").Op("+").Lit(1), jen.Empty()).Op("...")),
+						current().Op("=").Id("__next"),
+						jen.Break(),
 					)
-					rg.Id("this").Dot(obsField).Op("=").Append(
-						jen.Id("this").Dot(obsField).Index(jen.Empty(), jen.Id("__idx")),
-						jen.Id("this").Dot(obsField).Index(jen.Id("__idx").Op("+").Lit(1), jen.Empty()).Op("..."),
-					)
-					rg.Return(jen.Nil())
 				}))
 			})
 		})

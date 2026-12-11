@@ -177,6 +177,16 @@ func (e *CodeEmitter) currentReturnType(ctx *codegen.EmitContext) *ir.Type {
 	return ty
 }
 
+func (e *CodeEmitter) buildReturnValue(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, result ir.Expr) jen.Code {
+	expr := e.buildExpr(ctx, pkg, f, result)
+	returnType := e.currentReturnType(ctx)
+	if returnType == nil || !needsOptionWrap(ctx.Types, returnType.ID, result.GetType()) {
+		return expr
+	}
+
+	return e.wrapInOption(ctx, pkg, returnType.ElemType, expr)
+}
+
 func (e *CodeEmitter) buildInstanceofExpr(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, x *ir.InstanceofExpr) *jen.Statement {
 	if x.Target == nil || x.Target.Typ == 0 {
 		return jen.False()

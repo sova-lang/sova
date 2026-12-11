@@ -1,0 +1,89 @@
+package langsuite/stdlib on test
+
+import "std/json"
+
+type JsonAbility {
+    score: int = 10
+    proficient: bool = false
+
+    func modifier(): int {
+        return (this.score - 10) / 2
+    }
+}
+
+type JsonSheet {
+    name: string = "unnamed"
+    level: int = 1
+    speed: float = 9.0
+    tags: []string = []
+    abilities: map<string, JsonAbility> = {}
+    primary: JsonAbility = new JsonAbility()
+    companion: option<JsonAbility> = none
+    untouched: string = "default"
+
+    func label(): string {
+        return this.name + " " + (this.level as string)
+    }
+}
+
+test "json.decodeInto fills a typed instance" {
+    let sheet = new JsonSheet()
+    let ok = json.decodeInto("{\"name\":\"Ada\",\"level\":5,\"speed\":7.5,\"tags\":[\"a\",\"b\"]}", sheet)
+    assert ok
+    assert sheet.name == "Ada"
+    assert sheet.level == 5
+    assert sheet.speed == 7.5
+    assert len(sheet.tags) == 2
+    assert sheet.tags[1] == "b"
+    assert sheet.label() == "Ada 5"
+}
+
+test "json.decodeInto keeps defaults for missing members" {
+    let sheet = new JsonSheet()
+    assert json.decodeInto("{\"level\":3}", sheet)
+    assert sheet.name == "unnamed"
+    assert sheet.untouched == "default"
+    assert sheet.level == 3
+}
+
+test "json.decodeInto rebuilds nested types with their methods" {
+    let sheet = new JsonSheet()
+    assert json.decodeInto("{\"primary\":{\"score\":18,\"proficient\":true},\"abilities\":{\"str\":{\"score\":16},\"dex\":{\"score\":8}},\"companion\":{\"score\":14}}", sheet)
+    assert sheet.primary.modifier() == 4
+    assert sheet.primary.proficient
+    assert sheet.abilities["str"].modifier() == 3
+    assert sheet.abilities["dex"].score == 8
+    let companion = sheet.companion
+    assert companion != none
+    assert companion!.modifier() == 2
+}
+
+test "json.decodeInto round trips through json.encode" {
+    let source = new JsonSheet()
+    source.name = "Borin"
+    source.level = 7
+    source.tags = ["dwarf", "cleric"]
+    source.abilities["wis"] = new JsonAbility(score: 17, proficient: true)
+    let copy = new JsonSheet()
+    assert json.decodeInto(json.encode(source), copy)
+    assert copy.name == "Borin"
+    assert copy.level == 7
+    assert copy.tags[0] == "dwarf"
+    assert copy.abilities["wis"].score == 17
+    assert copy.abilities["wis"].proficient
+}
+
+test "json.decodeInto rejects malformed input and non objects" {
+    let sheet = new JsonSheet()
+    assert !json.decodeInto("{\"name\":", sheet)
+    assert !json.decodeInto("[1,2,3]", sheet)
+    assert !json.decodeInto("\"text\"", sheet)
+    assert !json.decodeInto("null", sheet)
+    assert sheet.name == "unnamed"
+}
+
+test "json.decodeInto ignores unknown members" {
+    let sheet = new JsonSheet()
+    assert json.decodeInto("{\"name\":\"Ilse\",\"unknownMember\":42}", sheet)
+    assert sheet.name == "Ilse"
+}

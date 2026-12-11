@@ -1,0 +1,72 @@
+package langsuite/stdlib on test
+
+import "std/uuid"
+import "std/strings"
+import "std/time"
+
+test "uuid.v4 is a valid version 4 id" {
+    let id = uuid.v4()
+    assert len(id) == 36
+    assert uuid.isValid(id)
+    assert uuid.version(id) == 4
+}
+
+test "uuid.v7 is a valid version 7 id" {
+    let id = uuid.v7()
+    assert len(id) == 36
+    assert uuid.isValid(id)
+    assert uuid.version(id) == 7
+}
+
+test "uuid.v7 starts with the current millisecond timestamp" {
+    let before = time.unixMillis()
+    let id = uuid.v7()
+    let after = time.unixMillis()
+    let prefix = strings.replace(id, "-", "")
+    let stamp = _hexToInt(_firstChars(prefix, 12))
+    assert stamp >= before
+    assert stamp <= after
+}
+
+test "uuid.v7 ids differ" {
+    assert uuid.v7() != uuid.v7()
+}
+
+test "uuid.isValid accepts versions 1 to 8 and rejects the rest" {
+    assert uuid.isValid("01a26649-89c9-7e40-9a31-4283451eeda4")
+    assert uuid.isValid("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+    assert uuid.isValid("1EC9414C-232A-6B00-B3C8-9E6BDECED846")
+    assert !uuid.isValid("00000000-0000-0000-0000-000000000000")
+    assert !uuid.isValid("01a26649-89c9-9e40-9a31-4283451eeda4")
+    assert !uuid.isValid("01a26649-89c9-7e40-ca31-4283451eeda4")
+    assert !uuid.isValid("01a2664989c97e409a314283451eeda4")
+    assert !uuid.isValid("not-a-uuid")
+    assert uuid.version("not-a-uuid") == 0
+    assert uuid.version("00000000-0000-0000-0000-000000000000") == 0
+}
+
+func _firstChars(s: string, count: int): string {
+    let parts = strings.split(s, "")
+    let out = ""
+    for let i = 0, i < count, i++ {
+        out = out + parts[i]
+    }
+    return out
+}
+
+func _hexToInt(hex: string): int {
+    let digits = "0123456789abcdef"
+    let value = 0
+    for digit in strings.split(hex, "") {
+        let index = 0
+        let position = 0
+        for candidate in strings.split(digits, "") {
+            if candidate == digit {
+                index = position
+            }
+            position = position + 1
+        }
+        value = value * 16 + index
+    }
+    return value
+}

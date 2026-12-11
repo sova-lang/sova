@@ -54,6 +54,10 @@ func (p *PassInferTypes) preComputeStructCtors(pc *PassContext, stmts []ir.Stmt)
 		ctorInfos := make([]ir.StructCtorInfo, 0, len(td.Ctors))
 		for _, ctor := range td.Ctors {
 			funcTyp := pc.Types.FuncOf(ctor.Params, sym.Typ)
+			if ctor.Sym != 0 {
+				pc.Pkg.Syms.SetType(ctor.Sym, funcTyp)
+			}
+
 			ctorInfos = append(ctorInfos, ir.StructCtorInfo{Sym: ctor.Sym, FuncTyp: funcTyp})
 		}
 
@@ -281,7 +285,39 @@ func (p *PassInferTypes) preComputeStructMethods(pc *PassContext, stmts []ir.Stm
 			methodInfos = append(methodInfos, ir.StructMethodInfo{Name: fn.Name.Name, Sym: fn.Name.Sym, FuncTyp: funcTyp, IsShared: method.IsShared})
 		}
 
+		for _, field := range td.Fields {
+			if hasAnnotation(field.Annotations, "reactive") {
+				methodInfos = append(methodInfos, reactiveFieldMethods(pc, field)...)
+			}
+		}
+
 		structTy.Struct.Methods = methodInfos
+	}
+}
+
+func reactiveFieldMethods(pc *PassContext, field *ir.TypeField) []ir.StructMethodInfo {
+	fieldTyp := ir.TypID(0)
+	if field.Type != nil {
+		fieldTyp = field.Type.Typ
+	}
+
+	exported := upperFirst(field.Name.Name)
+	setParam := &ir.FuncParam{
+		Name: ir.NameRef{Name: "v"},
+		Type: &ir.TypeRef{Typ: fieldTyp},
+	}
+	observerParam := &ir.FuncParam{
+		Name: ir.NameRef{Name: "fn"},
+		Type: &ir.TypeRef{Typ: pc.Types.FuncOf([]*ir.FuncParam{
+			{Name: ir.NameRef{Name: "old"}, Type: &ir.TypeRef{Typ: fieldTyp}},
+			{Name: ir.NameRef{Name: "new"}, Type: &ir.TypeRef{Typ: fieldTyp}},
+		}, pc.Types.TypNone())},
+	}
+	unsubscribeTyp := pc.Types.FuncOf(nil, pc.Types.TypNone())
+
+	return []ir.StructMethodInfo{
+		{Name: "set" + exported, FuncTyp: pc.Types.FuncOf([]*ir.FuncParam{setParam}, pc.Types.TypNone())},
+		{Name: "observe" + exported, FuncTyp: pc.Types.FuncOf([]*ir.FuncParam{observerParam}, unsubscribeTyp)},
 	}
 }
 
@@ -319,6 +355,9 @@ func (p *PassInferTypes) preComputeStructFields(pc *PassContext, stmts []ir.Stmt
 		structTyp := pc.Types.StructOf(pc.Pkg.Path.String(), td.Name.Name, fields)
 		if structTy, ok := pc.Types.GetByID(structTyp); ok {
 			structTy.Struct.Fields = fields
+			if mentionsComposable(td.MixedIn) {
+				structTy.Struct.IsComposable = true
+			}
 		}
 
 		if td.Name.Sym != 0 {
@@ -351,6 +390,71 @@ func (p *PassInferTypes) preComputeTopLevelVarSignatures(pc *PassContext, stmts 
 			pc.Pkg.Syms.SetType(target.Name.Sym, target.TypeAnn.Typ)
 		}
 	}
+}
+
+func (p *PassInferTypes) preComputeTopLevelVarInits(pc *PassContext, stmts []ir.Stmt) {
+	generic := make(map[ir.SymID]bool)
+	for _, f := range pc.Pkg.Files {
+		for _, st := range f.Hir.Statements {
+			if td, ok := st.(*ir.TypeDeclStmt); ok && len(td.TypeParams) > 0 {
+				generic[td.Name.Sym] = true
+			}
+		}
+	}
+
+	for _, st := range stmts {
+		if ir.IsNilStmt(st) {
+			continue
+		}
+
+		vd, ok := st.(*ir.VarDeclStmt)
+		if !ok || len(vd.Targets) != 1 || vd.IsWired {
+			continue
+		}
+
+		target := &vd.Targets[0]
+		if target.Name == nil || target.Name.Sym == 0 || target.TypeAnn != nil {
+			continue
+		}
+
+		typ := p.plainInitializerType(pc, vd.Init, generic)
+		if typ == 0 {
+			continue
+		}
+
+		pc.Pkg.Syms.SetType(target.Name.Sym, typ)
+	}
+}
+
+func (p *PassInferTypes) plainInitializerType(pc *PassContext, init ir.Expr, generic map[ir.SymID]bool) ir.TypID {
+	switch x := init.(type) {
+	case *ir.LitInt:
+		return pc.Types.PrimInt()
+	case *ir.LitFloat:
+		return pc.Types.PrimFloat()
+	case *ir.LitBool:
+		return pc.Types.PrimBool()
+	case *ir.LitString:
+		return pc.Types.PrimString()
+	case *ir.NewExpr:
+		if x.TypeName.Sym == 0 || x.Qualifier != "" || len(x.TypeArgs) > 0 || generic[x.TypeName.Sym] {
+			return 0
+		}
+
+		sym, ok := pc.Pkg.Syms.GetByID(x.TypeName.Sym)
+		if !ok || sym.Typ == 0 {
+			return 0
+		}
+
+		ty, ok := pc.Types.GetByID(sym.Typ)
+		if !ok || ty.Kind != ir.TK_Struct {
+			return 0
+		}
+
+		return sym.Typ
+	}
+
+	return 0
 }
 
 func (p *PassInferTypes) preComputeExternSignatures(pc *PassContext, stmts []ir.Stmt) {
@@ -517,7 +621,12 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 					}
 				}
 
-				funcTyp := pc.Types.FuncOf(funcLit.Params, funcLit.ReturnType.Typ)
+				literalReturn := pc.Types.TypNone()
+				if funcLit.ReturnType != nil {
+					literalReturn = funcLit.ReturnType.Typ
+				}
+
+				funcTyp := pc.Types.FuncOf(funcLit.Params, literalReturn)
 				if target.Name != nil {
 					pc.Pkg.Syms.SetType(target.Name.Sym, funcTyp)
 				}
@@ -1054,11 +1163,6 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 				}
 
 				fieldName := field.Name.Name
-				fieldTyp := ir.TypID(0)
-				if field.Type != nil {
-					fieldTyp = field.Type.Typ
-				}
-
 				exported := upperFirst(fieldName)
 				setName := "set" + exported
 				obsName := "observe" + exported
@@ -1071,30 +1175,7 @@ func (p *PassInferTypes) resolveStmts(pc *PassContext, stmts []ir.Stmt) {
 					pc.Diag.Report(diag.ErrReactiveMethodCollision, span, obsName, "observer", fieldName, exported)
 				}
 
-				setParam := &ir.FuncParam{
-					Name: ir.NameRef{Name: "v"},
-					Type: &ir.TypeRef{Typ: fieldTyp},
-				}
-
-				setFt := pc.Types.FuncOf([]*ir.FuncParam{setParam}, pc.Types.TypNone())
-				methodInfos = append(methodInfos, ir.StructMethodInfo{
-					Name:    setName,
-					FuncTyp: setFt,
-				})
-				obsFnReturnTyp := pc.Types.FuncOf(nil, pc.Types.TypNone())
-				obsParam := &ir.FuncParam{
-					Name: ir.NameRef{Name: "fn"},
-					Type: &ir.TypeRef{Typ: pc.Types.FuncOf([]*ir.FuncParam{
-						{Name: ir.NameRef{Name: "old"}, Type: &ir.TypeRef{Typ: fieldTyp}},
-						{Name: ir.NameRef{Name: "new"}, Type: &ir.TypeRef{Typ: fieldTyp}},
-					}, pc.Types.TypNone())},
-				}
-
-				obsFt := pc.Types.FuncOf([]*ir.FuncParam{obsParam}, obsFnReturnTyp)
-				methodInfos = append(methodInfos, ir.StructMethodInfo{
-					Name:    obsName,
-					FuncTyp: obsFt,
-				})
+				methodInfos = append(methodInfos, reactiveFieldMethods(pc, field)...)
 			}
 
 			var implementsList []ir.TypID

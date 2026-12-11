@@ -29,6 +29,13 @@ type NPMDepSpec struct {
 	Version string `toml:"version,omitempty"`
 	Package string `toml:"package,omitempty"`
 	Default *bool  `toml:"default,omitempty"`
+
+	Bindings *bool `toml:"bindings,omitempty"`
+}
+
+// GeneratesBindings reports whether Sova bindings are generated for the dependency. It is false only when the manifest sets `bindings = false`, which leaves the bindings to handwritten extern declarations.
+func (n NPMDepSpec) GeneratesBindings() bool {
+	return n.Bindings == nil || *n.Bindings
 }
 
 func (n *NPMDepSpec) UnmarshalTOML(data any) error {
@@ -47,6 +54,10 @@ func (n *NPMDepSpec) UnmarshalTOML(data any) error {
 
 		if b, ok := v["default"].(bool); ok {
 			n.Default = &b
+		}
+
+		if b, ok := v["bindings"].(bool); ok {
+			n.Bindings = &b
 		}
 
 		return nil

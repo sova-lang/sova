@@ -1,0 +1,45 @@
+package langsuite/stdlib on test
+
+import "std/maps"
+
+type MapsBox {
+    n: int = 7
+}
+
+test "maps.has tells a stored zero from a missing entry" {
+    let m: map<string, int> = {"zero": 0}
+    assert maps.has(m, "zero")
+    assert !maps.has(m, "missing")
+    assert m["zero"] == 0
+    assert m["missing"] == 0
+}
+
+test "maps.has works with int keys and struct values" {
+    let m: map<int, MapsBox> = {}
+    m[3] = new MapsBox()
+    assert maps.has(m, 3)
+    assert !maps.has(m, 4)
+}
+
+test "maps.remove deletes in place and reports what it did" {
+    let m: map<string, int> = {"a": 1, "b": 2}
+    assert maps.remove(m, "a")
+    assert !maps.remove(m, "a")
+    assert !maps.has(m, "a")
+    assert len(m) == 1
+    assert m["b"] == 2
+}
+
+test "maps.sortedKeys orders keys the same way on every side" {
+    let m: map<string, int> = {"delta": 4, "alpha": 1, "Charlie": 3, "bravo": 2, "10": 0, "9": 0}
+    let keys = maps.sortedKeys(m)
+    assert len(keys) == 6
+    assert keys[0] == "10"
+    assert keys[1] == "9"
+    assert keys[2] == "Charlie"
+    assert keys[3] == "alpha"
+    assert keys[4] == "bravo"
+    assert keys[5] == "delta"
+    let empty: map<string, int> = {}
+    assert len(maps.sortedKeys(empty)) == 0
+}

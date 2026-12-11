@@ -48,9 +48,11 @@ func runOnce(cfg BuildConfig) error {
 	runCmd.Stdout = os.Stdout
 	runCmd.Stderr = os.Stderr
 	runCmd.Env = append(os.Environ(),
+		devModeEnv+"=1",
 		"WIRE_PORT="+strconv.Itoa(port),
 		"WIRE_HOST="+cfg.ServeHost,
-		"SOVA_WEB_DIR="+cfg.ServeWebDir,
+		"SOVA_WEB_DIR="+resolveWebDir(cfg),
+		devBundleEnv+"="+devBundlePath(outputGo),
 	)
 	setProcessGroup(runCmd)
 	if err := runCmd.Start(); err != nil {

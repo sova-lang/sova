@@ -94,4 +94,16 @@ extern {
         frontend: "(parts, sep) => (parts || []).join(sep)",
         backend("strings"): "strings.Join"
     }
+
+    /// Compares two strings by Unicode code point order, the same order on
+    /// both sides. Use it to sort strings, because the ordering operators
+    /// accept numbers only.
+    ///
+    /// @param a the left string
+    /// @param b the right string
+    /// @returns -1 if `a` sorts before `b`, 1 if after, 0 if equal
+    func compare(a: string, b: string): int = {
+        frontend: "(a, b) => { a = String(a); b = String(b); const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) { const x = a.charCodeAt(i); const y = b.charCodeAt(i); if (x === y) continue; const sx = x >= 0xd800 && x <= 0xdfff; const sy = y >= 0xd800 && y <= 0xdfff; if (sx !== sy) return sx ? 1 : -1; return x < y ? -1 : 1; } return a.length === b.length ? 0 : (a.length < b.length ? -1 : 1); }",
+        backend("strings"): "func(a, b string) int64 { return int64(strings.Compare(a, b)) }"
+    }
 }

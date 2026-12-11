@@ -1,0 +1,27 @@
+package langsuite/multipkg/shapes on shared
+
+type Point {
+    x: int = 0
+    y: int = 0
+}
+
+enum Side {
+    Left,
+    Right
+}
+
+interface Named {
+    func label(): string
+}
+
+type Marker implements Named {
+    name: string = ""
+
+    shared func label(): string {
+        return "marker " + this.name
+    }
+}
+
+func pointAt(x: int, y: int): Point {
+    return new Point(x: x, y: y)
+}

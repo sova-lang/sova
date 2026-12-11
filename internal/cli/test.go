@@ -14,7 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"sova/internal/bundler"
 	"sova/internal/debug/delve"
 	"sova/internal/passes"
 	"sova/internal/services/compiler"
@@ -93,6 +95,13 @@ func runTestPipeline(cfg BuildConfig, side string, jsParallel bool, filter strin
 	cfg.SourceDir = root
 	cfg.TestMode = true
 
+	npmResult, err := materializeNPMDeps(root)
+	if err != nil {
+		return err
+	}
+
+	files = appendNPMBindingSources(files, npmResult, cfg.OutputDir)
+
 	c := compiler.New()
 	c.SetBuildConfig(CacheKey, cfg)
 	c.Loader = makePackageLoader(root)
@@ -106,6 +115,15 @@ func runTestPipeline(cfg BuildConfig, side string, jsParallel bool, filter strin
 	}
 
 	c.Diag.Print()
+	if err := stageEmbedAssets(c, cfg.OutputDir); err != nil {
+		return fmt.Errorf("stage @embed assets: %w", err)
+	}
+
+	if runsJSTests(side) {
+		if err := bundleNPMTestImports(cfg, npmResult, !browser); err != nil {
+			return err
+		}
+	}
 
 	raw, ok := c.Cache[passes.TestRegistryCacheKey]
 	if !ok {
@@ -244,6 +262,88 @@ func runTestPipeline(cfg BuildConfig, side string, jsParallel bool, filter strin
 	default:
 		return fmt.Errorf("unknown --side %q (expected go|js|both)", side)
 	}
+}
+
+func runsJSTests(side string) bool {
+	switch strings.ToLower(side) {
+	case "js", "both":
+		return true
+	}
+
+	return false
+}
+
+const lazyModulePrelude = `function __sovaLazyModule(load, pickDefault) {
+  let loaded = false;
+  let value;
+  const resolve = () => {
+    if (!loaded) {
+      const exported = load();
+      value = pickDefault && exported && exported.__esModule && "default" in exported ? exported.default : exported;
+      loaded = true;
+    }
+    return value;
+  };
+  return new Proxy(function () {}, {
+    get: (_, key) => resolve()[key],
+    has: (_, key) => key in resolve(),
+    apply: (_, self, args) => resolve().apply(self, args),
+    construct: (_, args) => new (resolve())(...args),
+  });
+}
+`
+
+var (
+	namespaceImportLine = regexp.MustCompile(`(?m)^import \* as (\w+) from ("[^"\n]+");$`)
+	defaultImportLine   = regexp.MustCompile(`(?m)^import (\w+) from ("[^"\n]+");$`)
+)
+
+func lazyModuleImports(source string) string {
+	rewritten := namespaceImportLine.ReplaceAllString(source, "const $1 = __sovaLazyModule(() => require($2), false);")
+	rewritten = defaultImportLine.ReplaceAllString(rewritten, "const $1 = __sovaLazyModule(() => require($2), true);")
+	if rewritten == source {
+		return source
+	}
+
+	return lazyModulePrelude + rewritten
+}
+
+func bundleNPMTestImports(cfg BuildConfig, npmResult *NPMResult, lazyModules bool) error {
+	if npmResult == nil {
+		return nil
+	}
+
+	outDir := cfg.OutputDir
+	if outDir == "" {
+		outDir = ".output"
+	}
+
+	outputName := cfg.OutputName
+	if outputName == "" {
+		outputName = "output"
+	}
+
+	emittedJS := filepath.Join(outDir, outputName+".js")
+	if _, err := os.Stat(emittedJS); err != nil {
+		return nil
+	}
+
+	if lazyModules {
+		emitted, err := os.ReadFile(emittedJS)
+		if err != nil {
+			return fmt.Errorf("read emitted JS for tests: %w", err)
+		}
+
+		if err := os.WriteFile(emittedJS, []byte(lazyModuleImports(string(emitted))), 0o644); err != nil {
+			return fmt.Errorf("write emitted JS for tests: %w", err)
+		}
+	}
+
+	if err := bundler.BundleTestInPlace(emittedJS, []string{npmResult.NodeModulesPath}); err != nil {
+		return fmt.Errorf("bundle npm imports for tests: %w", err)
+	}
+
+	return nil
 }
 
 func fullEntryName(e passes.TestEntry) string {

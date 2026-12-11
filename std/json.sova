@@ -40,4 +40,17 @@ extern {
         frontend: "(s) => { try { JSON.parse(s); return true; } catch (e) { return false; } }",
         backend("encoding/json"): "func(s string) bool { return json.Valid([]byte(s)) }"
     }
+
+    /// Parses `s` and writes its members into `target`, an instance of a
+    /// Sova type created by the caller. Members missing from the JSON keep
+    /// the value `target` already has. Nested Sova types, slices, maps and
+    /// options are rebuilt as their declared types on both sides.
+    ///
+    /// @param s the JSON text; must hold an object
+    /// @param target the instance to fill, for example `new Sheet()`
+    /// @returns false if `s` is malformed or does not hold an object
+    func decodeInto(s: string, target: any): bool = {
+        frontend: "(s, target) => { let v; try { v = JSON.parse(s); } catch (e) { return false; } if (v === null || typeof v !== 'object' || Array.isArray(v) || target === null || typeof target !== 'object') { return false; } const reg = (typeof globalThis !== 'undefined' && globalThis.__sovaTypeRegistry) || {}; let entry = null; for (const k in reg) { if (reg[k].ctor === target.constructor) { entry = reg[k]; break; } } for (const f in v) { if (!Object.prototype.hasOwnProperty.call(v, f)) { continue; } if (entry && !Object.prototype.hasOwnProperty.call(entry.fields, f)) { continue; } target[f] = entry && typeof __sovaReify === 'function' ? __sovaReify(v[f], entry.fields[f]) : v[f]; } return true; }",
+        backend("encoding/json"): "func(s string, target any) bool { if target == nil { return false }; t := strings.TrimSpace(s); if !strings.HasPrefix(t, \"{\") { return false }; return json.Unmarshal([]byte(s), target) == nil }"
+    }
 }

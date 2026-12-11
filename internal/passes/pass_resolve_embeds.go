@@ -64,14 +64,10 @@ func (p *PassResolveEmbeds) Run(pc *PassContext) error {
 	var records []*EmbedRecord
 	WalkAnnotatedDecls(pc, "embed", projectRoot,
 		func(vd *ir.VarDeclStmt, anno *ir.Annotation, fileDir string) {
-			if rec := p.resolveTopLevel(pc, vd, anno, fileDir, projectRoot, sizeCap, sass); rec != nil {
-				records = append(records, rec)
-			}
+			records = append(records, p.resolveTopLevel(pc, vd, anno, fileDir, projectRoot, sizeCap, sass)...)
 		},
 		func(fld *ir.TypeField, anno *ir.Annotation, fileDir string) {
-			if rec := p.resolveField(pc, fld, anno, fileDir, projectRoot, sizeCap, sass); rec != nil {
-				records = append(records, rec)
-			}
+			records = append(records, p.resolveField(pc, fld, anno, fileDir, projectRoot, sizeCap, sass)...)
 		},
 	)
 
@@ -79,7 +75,7 @@ func (p *PassResolveEmbeds) Run(pc *PassContext) error {
 	return nil
 }
 
-func (p *PassResolveEmbeds) resolveTopLevel(pc *PassContext, vd *ir.VarDeclStmt, anno *ir.Annotation, fileDir, projectRoot string, sizeCap int64, sass scss.Preprocessor) *EmbedRecord {
+func (p *PassResolveEmbeds) resolveTopLevel(pc *PassContext, vd *ir.VarDeclStmt, anno *ir.Annotation, fileDir, projectRoot string, sizeCap int64, sass scss.Preprocessor) []*EmbedRecord {
 	label := embedDeclLabel(vd)
 	if !vd.IsConst {
 		pc.Diag.Report(diag.ErrEmbedNotConst, vd.Span())
@@ -97,6 +93,16 @@ func (p *PassResolveEmbeds) resolveTopLevel(pc *PassContext, vd *ir.VarDeclStmt,
 		return nil
 	}
 
+	if kind == ir.EmbedKindTextDirectory {
+		literal, records, ok := p.resolveDirectory(pc, anno, label, fileDir, projectRoot, sizeCap, vd.Targets[0].TypeAnn.Typ)
+		if !ok {
+			return nil
+		}
+
+		vd.Init = literal
+		return records
+	}
+
 	info, _, ok := p.validateAndRead(pc, anno, label, fileDir, projectRoot, sizeCap, kind, sass)
 	if !ok {
 		return nil
@@ -104,15 +110,25 @@ func (p *PassResolveEmbeds) resolveTopLevel(pc *PassContext, vd *ir.VarDeclStmt,
 
 	ir.EnsureMetadata(pc.Cache).Embeds[vd.ID()] = info
 	vd.Init = placeholderInitFor(kind, vd.Span(), pc.NodeAlloc)
-	return &EmbedRecord{Decl: vd, Info: info, PackageRoot: fileDir}
+	return []*EmbedRecord{{Decl: vd, Info: info, PackageRoot: fileDir}}
 }
 
-func (p *PassResolveEmbeds) resolveField(pc *PassContext, fld *ir.TypeField, anno *ir.Annotation, fileDir, projectRoot string, sizeCap int64, sass scss.Preprocessor) *EmbedRecord {
+func (p *PassResolveEmbeds) resolveField(pc *PassContext, fld *ir.TypeField, anno *ir.Annotation, fileDir, projectRoot string, sizeCap int64, sass scss.Preprocessor) []*EmbedRecord {
 	label := fld.Name.Name
 	kind := classifyEmbedTargetType(fld.Type)
 	if kind == ir.EmbedKindUnknown {
 		pc.Diag.Report(diag.ErrEmbedBadType, anno.Name.Span, label, formatTypeRefSurface(fld.Type))
 		return nil
+	}
+
+	if kind == ir.EmbedKindTextDirectory {
+		literal, records, ok := p.resolveDirectory(pc, anno, label, fileDir, projectRoot, sizeCap, fld.Type.Typ)
+		if !ok {
+			return nil
+		}
+
+		fld.Default = literal
+		return records
 	}
 
 	info, content, ok := p.validateAndRead(pc, anno, label, fileDir, projectRoot, sizeCap, kind, sass)
@@ -122,7 +138,39 @@ func (p *PassResolveEmbeds) resolveField(pc *PassContext, fld *ir.TypeField, ann
 
 	ir.EnsureMetadata(pc.Cache).Embeds[fld.ID()] = info
 	fld.Default = inlinedLiteralFor(kind, content, fld.Span(), pc.NodeAlloc)
-	return &EmbedRecord{Decl: nil, Info: info, PackageRoot: fileDir}
+	return []*EmbedRecord{{Decl: nil, Info: info, PackageRoot: fileDir}}
+}
+
+func (p *PassResolveEmbeds) resolveDirectory(pc *PassContext, anno *ir.Annotation, label, fileDir, projectRoot string, sizeCap int64, mapType ir.TypID) (ir.Expr, []*EmbedRecord, bool) {
+	dir, ok := ResolveAnnotatedDirectory(pc, anno, label, fileDir, projectRoot, sizeCap, embedCodes)
+	if !ok {
+		return nil, nil, false
+	}
+
+	literal := &ir.MapLiteral{}
+	literal.SetType(mapType)
+	records := make([]*EmbedRecord, 0, len(dir.Files))
+	for _, file := range dir.Files {
+		sum := sha256.Sum256(file.Content)
+		key := &ir.LitString{Value: file.RelPath}
+		key.SetType(pc.Types.PrimString())
+		value := &ir.LitString{Value: string(file.Content)}
+		value.SetType(pc.Types.PrimString())
+		literal.Entries = append(literal.Entries, ir.MapEntry{Key: key, Value: value})
+		records = append(records, &EmbedRecord{
+			Decl: nil,
+			Info: &ir.EmbedInfo{
+				SourcePath:  file.AbsPath,
+				Kind:        ir.EmbedKindText,
+				ContentHash: hex.EncodeToString(sum[:])[:16],
+				SizeBytes:   int64(len(file.Content)),
+				Span:        anno.Name.Span,
+			},
+			PackageRoot: fileDir,
+		})
+	}
+
+	return literal, records, true
 }
 
 func (p *PassResolveEmbeds) validateAndRead(pc *PassContext, anno *ir.Annotation, label, fileDir, projectRoot string, sizeCap int64, kind ir.EmbedKind, sass scss.Preprocessor) (*ir.EmbedInfo, []byte, bool) {
@@ -207,6 +255,10 @@ func classifyEmbedTargetType(t *ir.TypeRef) ir.EmbedKind {
 
 	if t.CustomName == "bytes" && t.CustomQualifier == "" {
 		return ir.EmbedKindBytes
+	}
+
+	if t.Kind == ir.TK_Map && t.Key != nil && t.Key.Kind == ir.TK_PrimitiveString && t.Value != nil && t.Value.Kind == ir.TK_PrimitiveString {
+		return ir.EmbedKindTextDirectory
 	}
 
 	return ir.EmbedKindUnknown

@@ -22,3 +22,13 @@ test "func returned from func" {
     let add10 = makeAdder(10)
     assert add10(5) == 15
 }
+
+test "function literal without a return type bound to a name" {
+    let calls = 0
+    let bump = func() {
+        calls = calls + 1
+    }
+    bump()
+    bump()
+    assert calls == 2
+}

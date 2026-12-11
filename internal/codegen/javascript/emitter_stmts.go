@@ -155,7 +155,18 @@ func (e *CodeEmitter) buildIndexAssignment(ctx *codegen.EmitContext, pkg *ir.Pac
 	}
 
 	targetType := jsElementType(ctx, s.Receiver.GetType())
-	return jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, e.buildExpr(ctx, pkg, f, s.Value))
+	value := e.buildExpr(ctx, pkg, f, s.Value)
+	container, ok := ctx.Types.GetByID(s.Receiver.GetType())
+	if !ok || container.Kind != ir.TK_Map || s.Op == ir.OpAssign {
+		return jsCompoundAssignment(ctx, s.Op, targetType, buildTarget, value)
+	}
+
+	current := jsMapRead(ctx, buildTarget(), container.ValueType)
+	if s.Op == ir.OpDivEq && jsIsIntegerType(ctx, targetType) {
+		return buildTarget().Op("=").Add(jsTruncatedDivision(current, value))
+	}
+
+	return buildTarget().Op("=").Add(current.Op(strings.TrimSuffix(string(s.Op), "=")).Add(value.Parens()))
 }
 
 func (e *CodeEmitter) emitVarDecl(ctx *codegen.EmitContext, pkg *ir.PackageContext, f *ir.File, s *ir.VarDeclStmt, topLevel bool) {
@@ -1036,7 +1047,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 	if primaryCtor != nil && primaryCtor.Body != nil {
 		paramNames := make([]string, 0, len(primaryCtor.Params))
 		for _, p := range primaryCtor.Params {
-			name := symNameWithUnused(ctx, pkg, p.Name.Sym)
+			name := paramSymName(ctx, pkg, p.Name.Sym)
 			if p.Default != nil {
 				defStr := e.buildExpr(ctx, pkg, f, p.Default).String()
 				paramNames = append(paramNames, fmt.Sprintf("%s = %s", name, defStr))
@@ -1135,11 +1146,16 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 		sb.WriteString("    }\n")
 		sb.WriteString("  }\n")
 		sb.WriteString(fmt.Sprintf("  observe%s(__fn) {\n", exported))
-		sb.WriteString(fmt.Sprintf("    const __idx = this.%s.length;\n", obsName))
-		sb.WriteString(fmt.Sprintf("    this.%s.push(__fn);\n", obsName))
+		sb.WriteString(fmt.Sprintf("    this.%s = this.%s.concat([__fn]);\n", obsName, obsName))
+		sb.WriteString("    let __active = true;\n")
 		sb.WriteString("    return () => {\n")
-		sb.WriteString(fmt.Sprintf("      if (__idx >= this.%s.length) return null;\n", obsName))
-		sb.WriteString(fmt.Sprintf("      this.%s.splice(__idx, 1);\n", obsName))
+		sb.WriteString("      if (!__active) return null;\n")
+		sb.WriteString("      __active = false;\n")
+		sb.WriteString(fmt.Sprintf("      const __at = this.%s.indexOf(__fn);\n", obsName))
+		sb.WriteString("      if (__at < 0) return null;\n")
+		sb.WriteString(fmt.Sprintf("      const __next = this.%s.slice();\n", obsName))
+		sb.WriteString("      __next.splice(__at, 1);\n")
+		sb.WriteString(fmt.Sprintf("      this.%s = __next;\n", obsName))
 		sb.WriteString("      return null;\n")
 		sb.WriteString("    };\n")
 		sb.WriteString("  }\n")
@@ -1258,7 +1274,7 @@ func (e *CodeEmitter) emitTypeDecl(ctx *codegen.EmitContext, pkg *ir.PackageCont
 
 	for _, cast := range s.Casts {
 		castName := symName(ctx, cast.Sym)
-		paramName := symNameWithUnused(ctx, pkg, cast.Param.Name.Sym)
+		paramName := paramSymName(ctx, pkg, cast.Param.Name.Sym)
 		var body []jsgen.Code
 		if cast.Body != nil {
 			for _, stmt := range cast.Body.Stmts {
@@ -1665,7 +1681,7 @@ func (e *CodeEmitter) emitWiredStub(ctx *codegen.EmitContext, pkg *ir.PackageCon
 		}
 
 		bindings = append(bindings, paramBinding{
-			mangled: symNameWithUnused(ctx, pkg, param.Name.Sym),
+			mangled: paramSymName(ctx, pkg, param.Name.Sym),
 			orig:    param.Name.Name,
 			binding: b,
 			bindKey: key,

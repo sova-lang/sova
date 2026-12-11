@@ -1,0 +1,63 @@
+package langsuite/types on test
+
+type CastSource {
+    amount: int = 3
+
+    func value(): int {
+        return this.amount
+    }
+}
+
+func castKind(value: any): string {
+    if value instanceof string {
+        return "string"
+    }
+    if value instanceof int {
+        return "int"
+    }
+    return "other"
+}
+
+test "cast in a plain assignment converts" {
+    let amount = 3
+    let text = ""
+    text = amount as string
+    assert castKind(text) == "string"
+    assert text == "3"
+}
+
+test "cast of a grouped expression in an assignment converts" {
+    let source = new CastSource()
+    let text = ""
+    text = (source.value() + 2) as string
+    assert castKind(text) == "string"
+    assert text == "5"
+}
+
+test "cast in a compound branch assignment converts" {
+    let source = new CastSource()
+    let text = "none"
+    if source.value() == 3 {
+        text = source.value() as string
+    }
+    assert text + "1" == "31"
+}
+
+test "cast in an index assignment converts" {
+    let texts: []string = ["", ""]
+    let labels: map<string, string> = {}
+    let amount = 7
+    texts[1] = amount as string
+    labels["amount"] = (amount + 1) as string
+    assert castKind(texts[1]) == "string"
+    assert texts[1] == "7"
+    assert labels["amount"] == "8"
+}
+
+test "cast back to int in an assignment converts" {
+    let total = 0
+    total = "41" as int
+    total = total + 1
+    assert castKind(total) == "int"
+    assert total == 42
+}

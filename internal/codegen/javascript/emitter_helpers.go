@@ -88,7 +88,7 @@ func (e *CodeEmitter) buildTypeDescriptorJSLiteral(ctx *codegen.EmitContext, typ
 	case ir.TK_Slice, ir.TK_Array:
 		return fmt.Sprintf(`{kind:"slice",elem:%s}`, e.buildTypeDescriptorJSLiteral(ctx, ty.ElemType))
 	case ir.TK_Map:
-		return fmt.Sprintf(`{kind:"map",value:%s}`, e.buildTypeDescriptorJSLiteral(ctx, ty.ElemType))
+		return fmt.Sprintf(`{kind:"map",value:%s}`, e.buildTypeDescriptorJSLiteral(ctx, ty.ValueType))
 	case ir.TK_Tuple:
 		parts := make([]string, len(ty.Fields))
 		for i, te := range ty.Fields {

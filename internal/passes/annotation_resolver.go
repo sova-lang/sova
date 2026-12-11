@@ -88,35 +88,8 @@ func FindAnnotationByName(annos []ir.Annotation, name string) *ir.Annotation {
 }
 
 func ResolveAnnotatedFile(pc *PassContext, anno *ir.Annotation, label, fileDir, projectRoot string, sizeCap int64, codes FileAnnotationCodes) (*FileAnnotation, bool) {
-	pathLit, ok := annotationPathArg(anno)
+	pathLit, abs, stat, ok := resolveAnnotatedPath(pc, anno, label, fileDir, projectRoot, codes)
 	if !ok {
-		pc.Diag.Report(codes.BadPath, anno.Name.Span, "non-string or missing argument")
-		return nil, false
-	}
-
-	if filepath.IsAbs(pathLit) || strings.HasPrefix(pathLit, "/") {
-		pc.Diag.Report(codes.BadPath, anno.Name.Span, fmt.Sprintf("%q", pathLit))
-		return nil, false
-	}
-
-	resolved := filepath.Clean(filepath.Join(fileDir, filepath.FromSlash(pathLit)))
-	abs, err := filepath.Abs(resolved)
-	if err != nil {
-		pc.Diag.Report(codes.FileNotFound, anno.Name.Span, label, pathLit, resolved)
-		return nil, false
-	}
-
-	if projectRoot != "" {
-		rel, err := filepath.Rel(projectRoot, abs)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			pc.Diag.Report(codes.PathEscapesProject, anno.Name.Span, pathLit)
-			return nil, false
-		}
-	}
-
-	stat, err := os.Stat(abs)
-	if err != nil {
-		pc.Diag.Report(codes.FileNotFound, anno.Name.Span, label, pathLit, abs)
 		return nil, false
 	}
 
@@ -142,4 +115,117 @@ func ResolveAnnotatedFile(pc *PassContext, anno *ir.Annotation, label, fileDir, 
 		Content:   content,
 		SizeBytes: stat.Size(),
 	}, true
+}
+
+type DirectoryAnnotation struct {
+	PathLit string
+	AbsPath string
+	Files   []DirectoryAnnotationFile
+}
+
+type DirectoryAnnotationFile struct {
+	RelPath string
+	AbsPath string
+	Content []byte
+}
+
+func ResolveAnnotatedDirectory(pc *PassContext, anno *ir.Annotation, label, fileDir, projectRoot string, sizeCap int64, codes FileAnnotationCodes) (*DirectoryAnnotation, bool) {
+	pathLit, abs, stat, ok := resolveAnnotatedPath(pc, anno, label, fileDir, projectRoot, codes)
+	if !ok {
+		return nil, false
+	}
+
+	if !stat.IsDir() {
+		pc.Diag.Report(codes.FileNotFound, anno.Name.Span, label, pathLit, abs+" (is not a directory)")
+		return nil, false
+	}
+
+	out := &DirectoryAnnotation{PathLit: pathLit, AbsPath: abs}
+	total := int64(0)
+	failed := false
+	walkErr := filepath.WalkDir(abs, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+
+		total += info.Size()
+		if total > sizeCap {
+			pc.Diag.Report(codes.FileTooLarge, anno.Name.Span, label, pathLit, total, sizeCap)
+			failed = true
+			return filepath.SkipAll
+		}
+
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+
+		rel, err := filepath.Rel(abs, path)
+		if err != nil {
+			return err
+		}
+
+		out.Files = append(out.Files, DirectoryAnnotationFile{
+			RelPath: filepath.ToSlash(rel),
+			AbsPath: path,
+			Content: content,
+		})
+		return nil
+	})
+
+	if failed {
+		return nil, false
+	}
+
+	if walkErr != nil {
+		pc.Diag.Report(codes.FileNotFound, anno.Name.Span, label, pathLit, abs+" ("+walkErr.Error()+")")
+		return nil, false
+	}
+
+	return out, true
+}
+
+func resolveAnnotatedPath(pc *PassContext, anno *ir.Annotation, label, fileDir, projectRoot string, codes FileAnnotationCodes) (string, string, os.FileInfo, bool) {
+	pathLit, ok := annotationPathArg(anno)
+	if !ok {
+		pc.Diag.Report(codes.BadPath, anno.Name.Span, "non-string or missing argument")
+		return "", "", nil, false
+	}
+
+	if filepath.IsAbs(pathLit) || strings.HasPrefix(pathLit, "/") {
+		pc.Diag.Report(codes.BadPath, anno.Name.Span, fmt.Sprintf("%q", pathLit))
+		return "", "", nil, false
+	}
+
+	resolved := filepath.Clean(filepath.Join(fileDir, filepath.FromSlash(pathLit)))
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		pc.Diag.Report(codes.FileNotFound, anno.Name.Span, label, pathLit, resolved)
+		return "", "", nil, false
+	}
+
+	if projectRoot != "" {
+		rel, err := filepath.Rel(projectRoot, abs)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			pc.Diag.Report(codes.PathEscapesProject, anno.Name.Span, pathLit)
+			return "", "", nil, false
+		}
+	}
+
+	stat, err := os.Stat(abs)
+	if err != nil {
+		pc.Diag.Report(codes.FileNotFound, anno.Name.Span, label, pathLit, abs)
+		return "", "", nil, false
+	}
+
+	return pathLit, abs, stat, true
 }
