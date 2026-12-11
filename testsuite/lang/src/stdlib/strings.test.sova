@@ -1,0 +1,28 @@
+package langsuite/stdlib on test
+
+import "std/strings"
+import "std/streams"
+
+test "strings.compare orders by code point" {
+    assert strings.compare("a", "b") == -1
+    assert strings.compare("b", "a") == 1
+    assert strings.compare("same", "same") == 0
+    assert strings.compare("", "a") == -1
+    assert strings.compare("ab", "abc") == -1
+    assert strings.compare("B", "a") == -1
+    assert strings.compare("z", "ä") == -1
+}
+
+test "strings.compare ranks supplementary characters above the basic plane" {
+    assert strings.compare("～", "😀") == -1
+    assert strings.compare("😀", "～") == 1
+}
+
+test "strings.compare sorts a list" {
+    let sorted = streams.of(["0010_b.sql", "0002_a.sql", "0001_c.sql"]).sortedBy(func(a: string, b: string): bool {
+        return strings.compare(a, b) < 0
+    }).toSlice()
+    assert sorted[0] == "0001_c.sql"
+    assert sorted[1] == "0002_a.sql"
+    assert sorted[2] == "0010_b.sql"
+}

@@ -10,13 +10,33 @@ extern {
         backend("crypto/rand"): "func() string { b := make([]byte, 16); _, _ = rand.Read(b); b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80; const hexd = \"0123456789abcdef\"; out := make([]byte, 36); j := 0; for i, v := range b { if i == 4 || i == 6 || i == 8 || i == 10 { out[j] = '-'; j++ }; out[j] = hexd[v>>4]; j++; out[j] = hexd[v&0x0f]; j++ }; return string(out) }"
     }
 
-    /// Reports whether `s` is a syntactically-valid v1–v5 UUID in canonical
-    /// form (`xxxxxxxx-xxxx-Mxxx-Nxxx-xxxxxxxxxxxx`).
+    /// Generates a version-7 UUID: a 48-bit Unix millisecond timestamp
+    /// followed by random bits, so ids sort by creation time. It matches
+    /// what PostgreSQL 18 produces with `uuidv7()`.
+    ///
+    /// @returns the new UUID as a 36-character canonical string
+    func v7(): string = {
+        frontend: "() => { const b = new Uint8Array(16); (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function' ? crypto.getRandomValues(b) : (function(){ for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); })()); const ms = Date.now(); const hi = Math.floor(ms / 4294967296); b[0] = (hi >>> 8) & 0xff; b[1] = hi & 0xff; b[2] = (ms >>> 24) & 0xff; b[3] = (ms >>> 16) & 0xff; b[4] = (ms >>> 8) & 0xff; b[5] = ms & 0xff; b[6] = (b[6] & 0x0f) | 0x70; b[8] = (b[8] & 0x3f) | 0x80; const h = Array.from(b).map(x => x.toString(16).padStart(2, '0')); return h[0]+h[1]+h[2]+h[3]+'-'+h[4]+h[5]+'-'+h[6]+h[7]+'-'+h[8]+h[9]+'-'+h[10]+h[11]+h[12]+h[13]+h[14]+h[15]; }",
+        backend("crypto/rand"): "func() string { b := make([]byte, 16); _, _ = rand.Read(b); ms := uint64(time.Now().UnixMilli()); b[0] = byte(ms >> 40); b[1] = byte(ms >> 32); b[2] = byte(ms >> 24); b[3] = byte(ms >> 16); b[4] = byte(ms >> 8); b[5] = byte(ms); b[6] = (b[6] & 0x0f) | 0x70; b[8] = (b[8] & 0x3f) | 0x80; const hexd = \"0123456789abcdef\"; out := make([]byte, 36); j := 0; for i, v := range b { if i == 4 || i == 6 || i == 8 || i == 10 { out[j] = '-'; j++ }; out[j] = hexd[v>>4]; j++; out[j] = hexd[v&0x0f]; j++ }; return string(out) }"
+    }
+
+    /// Reports whether `s` is a UUID of version 1 to 8 in canonical form
+    /// (`xxxxxxxx-xxxx-Mxxx-Nxxx-xxxxxxxxxxxx`, RFC 9562 variant). Both
+    /// sides apply the same rule.
     ///
     /// @param s the candidate string
     /// @returns true if it parses as a UUID
     func isValid(s: string): bool = {
-        frontend: "(s) => /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(s)",
-        backend: "func(s string) bool { if len(s) != 36 { return false }; for i, c := range s { if i == 8 || i == 13 || i == 18 || i == 23 { if c != '-' { return false }; continue }; if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false } }; return true }"
+        frontend: "(s) => /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(s)",
+        backend: "func(s string) bool { if len(s) != 36 { return false }; for i, c := range s { if i == 8 || i == 13 || i == 18 || i == 23 { if c != '-' { return false }; continue }; if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false } }; if s[14] < '1' || s[14] > '8' { return false }; switch s[19] { case '8', '9', 'a', 'b', 'A', 'B': return true }; return false }"
+    }
+
+    /// Reads the version digit of a UUID.
+    ///
+    /// @param s the candidate string
+    /// @returns the version from 1 to 8, or 0 if `s` is not a valid UUID
+    func version(s: string): int = {
+        frontend: "(s) => /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(s) ? Number(s[14]) : 0",
+        backend: "func(s string) int64 { if len(s) != 36 { return 0 }; for i, c := range s { if i == 8 || i == 13 || i == 18 || i == 23 { if c != '-' { return 0 }; continue }; if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return 0 } }; if s[14] < '1' || s[14] > '8' { return 0 }; switch s[19] { case '8', '9', 'a', 'b', 'A', 'B': return int64(s[14] - '0') }; return 0 }"
     }
 }

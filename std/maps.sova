@@ -1,0 +1,35 @@
+package std/maps on shared
+
+extern {
+    /// Reports whether `m` holds an entry for `key`. Reading `m[key]`
+    /// cannot tell a missing entry from a stored zero value, this can.
+    ///
+    /// @param m the map to inspect
+    /// @param key the key to look for
+    /// @returns true if the entry exists
+    func has(m: any, key: any): bool = {
+        frontend: "(m, k) => m !== null && m !== undefined && typeof m === 'object' && Object.prototype.hasOwnProperty.call(m, k)",
+        backend("reflect"): "func(m any, k any) bool { v := reflect.ValueOf(m); if !v.IsValid() || v.Kind() != reflect.Map || k == nil { return false }; kv := reflect.ValueOf(k); if !kv.Type().ConvertibleTo(v.Type().Key()) { return false }; return v.MapIndex(kv.Convert(v.Type().Key())).IsValid() }"
+    }
+
+    /// Deletes the entry for `key` from `m` in place.
+    ///
+    /// @param m the map to change
+    /// @param key the key to delete
+    /// @returns true if an entry was deleted, false if there was none
+    func remove(m: any, key: any): bool = {
+        frontend: "(m, k) => { if (m === null || m === undefined || typeof m !== 'object' || !Object.prototype.hasOwnProperty.call(m, k)) { return false; } delete m[k]; return true; }",
+        backend("reflect"): "func(m any, k any) bool { v := reflect.ValueOf(m); if !v.IsValid() || v.Kind() != reflect.Map || v.IsNil() || k == nil { return false }; kv := reflect.ValueOf(k); if !kv.Type().ConvertibleTo(v.Type().Key()) { return false }; key := kv.Convert(v.Type().Key()); if !v.MapIndex(key).IsValid() { return false }; v.SetMapIndex(key, reflect.Value{}); return true }"
+    }
+
+    /// Returns the keys of a map with string keys, sorted by Unicode code
+    /// point order. Map iteration order differs between the sides, so use
+    /// this whenever the order of a loop can change a result.
+    ///
+    /// @param m a `map<string, V>`
+    /// @returns the sorted keys; empty for any other value
+    func sortedKeys(m: any): []string = {
+        frontend: "(m) => { if (m === null || m === undefined || typeof m !== 'object') { return []; } const cmp = (a, b) => { const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) { const x = a.charCodeAt(i); const y = b.charCodeAt(i); if (x === y) continue; const sx = x >= 0xd800 && x <= 0xdfff; const sy = y >= 0xd800 && y <= 0xdfff; if (sx !== sy) return sx ? 1 : -1; return x < y ? -1 : 1; } return a.length - b.length; }; return Object.keys(m).sort(cmp); }",
+        backend("reflect"): "func(m any) []string { v := reflect.ValueOf(m); out := []string{}; if !v.IsValid() || v.Kind() != reflect.Map || v.Type().Key().Kind() != reflect.String { return out }; for _, k := range v.MapKeys() { out = append(out, k.String()) }; sort.Strings(out); return out }"
+    }
+}
