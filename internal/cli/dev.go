@@ -126,6 +126,7 @@ const (
 	portProbeAttempts = 100
 	reloadSignalEnv   = "SOVA_RELOAD_SIGFILE"
 	devModeEnv        = "SOVA_DEV"
+	devBundleEnv      = "SOVA_DEV_BUNDLE"
 	devOriginEnv      = "SOVA_DEV_ORIGIN"
 )
 
@@ -216,19 +217,12 @@ func runDev(cfg BuildConfig) error {
 	sigFile.Close()
 	defer os.Remove(sigFile.Name())
 
-	webDir := cfg.ServeWebDir
-	if webDir != "" && !filepath.IsAbs(webDir) {
-		if abs, err := filepath.Abs(filepath.Join(cfg.SourceDir, webDir)); err == nil {
-			webDir = abs
-		}
-	}
-
 	mgr := &devProcess{
 		outputGo: filepath.Join(cfg.OutputDir, cfg.OutputName+".go"),
 		port:     port,
 		host:     cfg.ServeHost,
 		sigFile:  sigFile.Name(),
-		webDir:   webDir,
+		webDir:   resolveWebDir(cfg),
 	}
 
 	if err := mgr.start(); err != nil {
@@ -346,6 +340,30 @@ func compileOnce(cfg BuildConfig, npmResult *NPMResult) (*compiler.CompilerConte
 	}
 
 	return c, nil
+}
+
+func resolveWebDir(cfg BuildConfig) string {
+	webDir := cfg.ServeWebDir
+	if webDir == "" || filepath.IsAbs(webDir) {
+		return webDir
+	}
+
+	abs, err := filepath.Abs(filepath.Join(cfg.SourceDir, webDir))
+	if err != nil {
+		return webDir
+	}
+
+	return abs
+}
+
+func devBundlePath(outputGo string) string {
+	bundle := strings.TrimSuffix(outputGo, ".go") + ".js"
+	abs, err := filepath.Abs(bundle)
+	if err != nil {
+		return bundle
+	}
+
+	return abs
 }
 
 func bundleNPMImports(cfg BuildConfig, npmResult *NPMResult) error {
@@ -521,6 +539,7 @@ func (d *devProcess) start() error {
 		"WIRE_HOST="+d.host,
 		reloadSignalEnv+"="+d.sigFile,
 		"SOVA_WEB_DIR="+d.webDir,
+		devBundleEnv+"="+devBundlePath(d.outputGo),
 		devOriginEnv+"=http://"+displayHost(d.host)+":"+strconv.Itoa(d.port),
 	)
 	setProcessGroup(cmd)

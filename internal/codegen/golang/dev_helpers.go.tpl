@@ -20,7 +20,9 @@ func __sovaDevServeMaybe(mux *http.ServeMux) bool {
 	if os.Getenv("SOVA_DEV") != "1" {
 		return false
 	}
-	if sig := os.Getenv("SOVA_RELOAD_SIGFILE"); sig != "" {
+	sig := os.Getenv("SOVA_RELOAD_SIGFILE")
+	liveReload := sig != ""
+	if liveReload {
 		go __sovaWatchSigFile(sig)
 	}
 	webDir := os.Getenv("SOVA_WEB_DIR")
@@ -61,7 +63,10 @@ func __sovaDevServeMaybe(mux *http.ServeMux) bool {
 		userIndex := filepath.Join(webDir, "index.html")
 		if _, err := os.Stat(userIndex); err == nil {
 			data, _ := os.ReadFile(userIndex)
-			html := __sovaInjectLiveReload(string(data))
+			html := string(data)
+			if liveReload {
+				html = __sovaInjectLiveReload(html)
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = w.Write([]byte(html))
@@ -76,13 +81,16 @@ func __sovaDevServeMaybe(mux *http.ServeMux) bool {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte(__sovaDefaultShell()))
+		_, _ = w.Write([]byte(__sovaDefaultShell(liveReload)))
 	})
 	fmt.Fprintln(os.Stderr, "[dev] dev endpoints registered (SSE, runtime.js, /)")
 	return true
 }
 
 func __sovaFindBundlePath() string {
+	if bundle := os.Getenv("SOVA_DEV_BUNDLE"); bundle != "" {
+		return bundle
+	}
 	candidates := []string{"output.js"}
 	if cwd, err := os.Getwd(); err == nil {
 		candidates = append(candidates, filepath.Join(cwd, "output.js"))
@@ -178,7 +186,11 @@ func __sovaInjectLiveReload(html string) string {
 	return html[:idx] + __sovaLiveReloadSnippet + html[idx:]
 }
 
-func __sovaDefaultShell() string {
+func __sovaDefaultShell(liveReload bool) string {
+	snippet := ""
+	if liveReload {
+		snippet = __sovaLiveReloadSnippet
+	}
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -189,7 +201,7 @@ func __sovaDefaultShell() string {
 <body>
 <div id="app"></div>
 <script type="module" src="/__sova/runtime.js"></script>
-` + __sovaLiveReloadSnippet + `
+` + snippet + `
 </body>
 </html>`
 }
